@@ -113,7 +113,7 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
     {
       title: "Create task",
       description:
-        "Create a task. Times: scheduledAt/dueAt/reminderAt accept ISO with offset or local ISO (interpreted in timezone). Use scheduledDate/dueDate for date-only plans. Add repeat {kind:'daily'} or {kind:'weekly',weekdays:[1..7]} (1=Mon) to create a recurring series; then scheduledTime/reminderTime (HH:mm) apply per instance. Pass idempotencyKey to make retries safe.",
+        "Create a task. Priority: none (普通), low (低), medium (重要), high (紧急). Set reminderAt explicitly for notifications. Times: scheduledAt/dueAt/reminderAt accept ISO with offset or local ISO (interpreted in timezone). Use scheduledDate/dueDate for date-only plans. Add repeat {kind:'daily'} or {kind:'weekly',weekdays:[1..7]} (1=Mon) to create a recurring series; then scheduledTime/reminderTime (HH:mm) apply per instance. Series have no shared deadline. Attachments apply to the first instance. Pass idempotencyKey to make retries safe.",
       inputSchema: CreateTaskInput.extend({ idempotencyKey: z.string().optional() }),
     },
     async ({ idempotencyKey, ...input }) => run(() => c().createTask(input, idempotencyKey ? { idempotencyKey } : undefined)),
@@ -122,7 +122,7 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
     "todocue_update_task",
     {
       title: "Update task",
-      description: "Update fields of a task (null clears a field). For a recurring instance only that instance changes. Pass expectedVersion to detect concurrent edits (VERSION_CONFLICT).",
+      description: "Update only supplied fields. Use null for nullable fields including estimateMinutes and reminderAt, and priority: 'none' for 普通. Combine addAttachments and removeAttachmentIds in one edit. For a recurring instance only that instance changes. Pass expectedVersion to detect concurrent edits (VERSION_CONFLICT).",
       inputSchema: UpdateTaskInput.extend({ id: z.string() }),
     },
     async ({ id, ...patch }) => run(() => c().updateTask(id, patch)),
@@ -176,7 +176,7 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
     "todocue_delete_task",
     {
       title: "Delete task",
-      description: "Permanently delete a task with its reminders and attachments. Cannot be undone; prefer todocue_cancel_task when the history should stay.",
+      description: "Move a task to the recycle bin. Prefer todocue_cancel_task when it should stay in task history.",
       inputSchema: IdVersioned,
       annotations: { destructiveHint: true },
     },

@@ -11,8 +11,7 @@ export function parseWeekdays(v: string): number[] {
     .split(/[,\s]+/)
     .filter(Boolean)
     .map((w) => {
-      const n = Number.parseInt(w, 10);
-      if (Number.isInteger(n) && n >= 1 && n <= 7) return n;
+      if (/^[1-7]$/.test(w)) return Number(w);
       const d = WEEKDAYS[w.toLowerCase()];
       if (!d) throw TodoCueError.validation(`unknown weekday: ${w}`);
       return d;

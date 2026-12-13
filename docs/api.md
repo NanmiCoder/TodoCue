@@ -11,6 +11,7 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
   ```
 - Every request except `GET /v1/health` needs `Authorization: Bearer <token>`.
 - Default port `47831` (`TODOCUE_PORT` overrides). All routes are under `/v1`.
+- In managed Windows builds the Rust host keeps the loopback port while the Node worker sleeps. `windowsSleeping: true` in the connection file is not an outage. The next business request wakes the worker; allow for startup latency. A desktop event subscription reconnects on worker generation changes. Avoid periodic health probes if you want idle sleep.
 - JSON bodies; `Content-Type: application/json`.
 - Errors: `{ "error": { "code": "...", "message": "...", "details"?: … } }` with codes
   `VALIDATION_ERROR`(400) `UNAUTHORIZED`(401) `NOT_FOUND`(404) `VERSION_CONFLICT`(409)
@@ -53,18 +54,18 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
 | GET | `/v1/tasks` | `status` (repeatable), `project`, `seriesId`, `q`, `from`, `to`, `includeUnscheduled`, `limit` | `{ tasks: Task[] }` (runtime order: overdue → due → scheduled → unscheduled, then priority) |
 | POST | `/v1/tasks` | CreateTaskInput (see below) | `201 { task, series? }` |
 | GET | `/v1/tasks/:id` | – | `{ task, series?, reminder? }` |
-| PATCH | `/v1/tasks/:id` | UpdateTaskInput (`expectedVersion?`, any field; `null` clears) | `{ task }` |
+| PATCH | `/v1/tasks/:id` | UpdateTaskInput (`expectedVersion?`, partial update, `null` clears nullable fields) | `{ task }` |
 | GET | `/v1/tasks/:id/attachments` | – | `{ attachments: Attachment[] }` |
 | POST | `/v1/tasks/:id/attachments` | `{ files: AttachmentUpload[], expectedVersion? }` | `201 { task }` |
 | GET | `/v1/tasks/:id/attachments/:attachmentId` | – | `{ attachment, dataBase64 }` |
 | GET | `/v1/tasks/:id/attachments/:attachmentId/content` | – | Binary file, authenticated, `no-store`, download disposition |
 | DELETE | `/v1/tasks/:id/attachments/:attachmentId` | `{ expectedVersion? }` | `{ task }` |
-| DELETE | `/v1/tasks/:id` | `{ expectedVersion? }` | `{ deleted: true, task }` — permanent: the task (any status), its reminders and attachments are removed; `task` is its last state. A series instance is just gone and is never re-generated. A repeat call is `NOT_FOUND` |
+| DELETE | `/v1/tasks/:id` | `{ expectedVersion? }` | `{ deleted: true, task }` — moves the task to Trash, removing it from active queries and delivery. `task` is its last state. A repeat call is `NOT_FOUND`. Use the trash endpoints to restore or purge. |
 | POST | `/v1/tasks/:id/complete` | `{ expectedVersion? }` | `{ task }` |
 | POST | `/v1/tasks/:id/reopen` | `{ expectedVersion? }` | `{ task }` (undo; past reminders are not re-sent) |
-| POST | `/v1/tasks/:id/cancel` | `{ expectedVersion? }` | `{ task }` (keeps the task in history and reopenable; use `DELETE` to erase it) |
+| POST | `/v1/tasks/:id/cancel` | `{ expectedVersion? }` | `{ task }` (keeps the task in history and reopenable; use `DELETE` to move it to Trash) |
 | POST | `/v1/tasks/:id/skip` | `{ expectedVersion? }` | `{ task }` (series instances only) |
-| POST | `/v1/tasks/:id/snooze` | `{ expectedVersion?, minutes?: 10, until?: instant }` | `{ task }` (only moves the reminder) |
+| POST | `/v1/tasks/:id/snooze` | `{ expectedVersion?, minutes?, until? }` — `minutes` is an integer from 1 to 43200 (default 10); a future `until` instant takes precedence. | `{ task }` (only moves the reminder) |
 | GET | `/v1/today` | – | TodayResult |
 | GET | `/v1/next` | – | NextResult |
 | POST | `/v1/series` | CreateSeriesInput | `201 { series, tasks }` |
@@ -87,7 +88,41 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
 授权变为 `authorized`/`provisional` 时，`request-authorization` 会把最近 24 小时内失败的提醒重新入队，数量放在
 `requeued`；`reminders/retry-failed` 做同样的事，供用户在修好通知设置后手动触发。
 
+### Workspace, focus and reminders
+
+The following authenticated routes use the same data directory as `/v1/board`. The paths in these tables include the `/v1` prefix. Send JSON bodies for mutations. Task versions, focus versions and backup revisions are independent.
+
+| Method | Path | Request / result |
+| --- | --- | --- |
+| GET, PATCH | `/v1/reminder-policy` | Patch at least one of `privacy` (boolean), `minutes` (30 or 60), `until` (ISO instant or `null` to end the current quiet period), `workdays` (`{start,end}` in `HH:mm` or `null`). Do not combine `minutes` and `until`. Returns `{policy,quietUntil,quietStartsAt,focusUntil,timezone}`. |
+| GET | `/v1/desktop/state` | Returns `{privacy,quiet,focus,unhandled}`. Focus is null or `{title,remainingSeconds,autoPause,paused}`. A private title is blank. Quiet includes a running focus timer. Each entry in `unhandled` contains only `{id,taskId,fireAt}`. The array is empty while private or quiet. |
+| GET | `/v1/focus` | `{active,last}`. Use the active session's `id` and `version` for commands. |
+| POST | `/v1/focus/start` | `{minutes,taskId?,autoPause?,language?}`. Duration is 1–1440 minutes. Omit the task or set it to `null` for a free session. |
+| POST | `/v1/focus/pause`, `/v1/focus/resume`, `/v1/focus/finish`, `/v1/focus/extend` | `{id,expectedVersion}`; extend also requires `minutes`. |
+| POST | `/v1/focus/away` | `{seconds}` reports idle time; the host may report zero for a lock. Only applicable to auto-pause sessions. |
+| GET, PUT | `/v1/focus/estimates` (GET), `/v1/focus/estimates/:id` (PUT) | Read the estimate/time log or set `{minutes}` (0–43200) on a task. PUT returns `{id,minutes}`. |
+| GET, PATCH | `/v1/planner` | Settings: `enabled`, `time`, `workEnd` (`HH:mm`), `weekdays` (1 = Monday through 7 = Sunday). Returns `{settings,nextAt,privacy,deferrals}`; `nextAt` is UTC or null. |
+| GET, POST | `/v1/inbox` (GET), `/v1/inbox/batch`, `/v1/inbox/undo` (POST) | [Reminder states and atomic batch edits](inbox.md). Bulk `snooze` requires either `minutes` (1–43200) or `until` (future instant with offset), never both. Batch returns `{count,undoToken}`; use `{token}` to undo the latest batch once. |
+| GET, PATCH, POST | `/v1/checklists/templates`, `/v1/tasks/:id/checklist` (GET, PATCH), `/v1/checklists/apply` (POST) | [Templates, checkboxes and independent child tasks](checklists.md). |
+| GET, PATCH, POST | `/v1/tasks/:id/workflow` (GET, PATCH), `/v1/tasks/:id/workflow/events` (POST) | [Context and one-shot events](workflow.md). Post `{waitId,kind}` for the current wait only. |
+
+The Windows edge bar joins each `unhandled` reference with a current open task in `/v1/board` by task ID and reminder time. The array covers due reminders that emitted a cue, including retries, and submitted, missed or failed deliveries. It excludes cancelled rows and reminders still awaiting their first delivery in quiet hours. Urgent tasks come first, then the most recent reminder time. Fresh `reminder.fired` events can open the bar. Reading the snapshot alone only restores the indicator. Completing a task or snoozing it uses the existing task routes with `expectedVersion`. Quiet-period boundaries emit `reminder.updated` with ID `policy` even when nothing is due.
+
+### Trash and local backups
+
+| Method | Path | Request / result |
+| --- | --- | --- |
+| GET | `/v1/protection` | `{trash,backups,revision,available,autoError,focusActive}`. Refresh before a restore. |
+| POST | `/v1/trash/:id/restore` | `{expectedVersion}` → `{task}`. |
+| DELETE | `/v1/trash/:id` | `{expectedVersion,confirm:true}` → `{deleted:true,id}`. Permanent in the live database; existing backups are not erased. |
+| POST | `/v1/backups` | `{}` → HTTP 201 `{backup}`. |
+| POST | `/v1/backups/:id/restore` | `{revision,confirm:true}` → `{safety}`. Requires a current revision and a successful pre-restore safety backup. |
+
+Use server-provided backup IDs, never arbitrary paths. Finish active focus and wait for in-flight scheduler delivery before restoring. Automatic snapshots are coalesced to at most one per 24 hours of changes; the most recent seven are kept. This limit does not delete manual or safety backups. Restore covers task data, attachments, ordering, series, reminders, periodic rules, trash, task checklists, recorded time, deferral counts and workflow context. It does not roll back templates, application preferences or separate home files, resume timers or replay expired reminders, old event waits or notification actions. Keep a separate copy of the full data directory before upgrading.
+
 ### 提醒投递语义
+
+`medium` 任务符合时间条件时提前 10 分钟预告，`high` 任务提交后仍未处理时每 5 分钟最多追加两次提醒。其他优先级不追加。相同时刻到期的任务可合并。勿扰时段暂缓任务投递，恢复时汇总；专注期间紧急任务可通过，手动或工作日勿扰仍优先。隐私模式隐藏系统通知正文中的任务信息，并抑制会显示标题的提醒卡片；它不限制已认证客户端读取自己的任务数据。
 
 `status: "submitted"` 只表示通知已**提交给系统**，不保证用户看到（专注模式、通知样式为「无」等无法被检测到）。
 投递失败时提醒保持 `pending` 并按退避重试：30 秒、2 分钟、5 分钟、之后每 15 分钟一次，直到提醒时间后满 24 小时
@@ -98,7 +133,9 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
 `GET /v1/doctor` 的 `notifier` 另含可选字段：`alertStyle`（macOS：`none|banner|alert`）、`visible`（授权了但系统不会
 显示时为 `false`）、`degraded`（helper 缺失，走 osascript 降级通道）、`registered`（Windows：toast 的
 AppUserModelID 已注册）。顶层的可选 `reminders` 给出 `failed`（只统计最近 24 小时内的失败，即重发还有意义的那些；更早的仍可用 `GET /v1/reminders?status=failed` 查看）、`retrying`、`overduePending`、`lastError`、
-`lastTickAt`；`checks` 里的 `reminderDelivery` 在调度器超过 60 秒没有运行时为 `error`。
+`lastTickAt`（上次完整调度的启动时间）。调度器在空闲时可长时间不访问数据库；仅当超过计划执行时间 60 秒仍未执行时，`checks` 里的 `reminderDelivery` 才会将调度停滞报为 `error`。
+
+Windows 通知关闭时，`notifier.detail` 会区分 `DisabledForApplication`、`DisabledForUser`、`DisabledByGroupPolicy` 和 `DisabledByManifest`。前两项可以在系统设置里处理，后两项分别需要检查组织策略或安装。测试通知保留请求中明确提供的文字，默认文案按当前数据目录的语言偏好或系统 UI 语言选择。Windows 通知按数据目录和目标分组替换，任务、周期、汇总与测试的通知有效期分别为 4 小时、15 分钟、1 小时和 5 分钟；通知过期不修改任务状态。
 
 ### CreateTaskInput
 
@@ -107,12 +144,38 @@ AppUserModelID 已注册）。顶层的可选 `reminders` 给出 `failed`（只�
   "title": "写周报", "notes": "…", "project": "work", "priority": "high", "estimateMinutes": 30,
   "scheduledDate": "2026-09-08", "scheduledAt": null,
   "dueDate": null, "dueAt": "2026-09-08T18:00:00",
-  "reminderAt": "2026-09-08T17:30:00", "timezone": "Asia/Shanghai",
-  "repeat": { "kind": "daily" } | { "kind": "weekly", "weekdays": [1,3,5] },
+  "reminderAt": "2026-09-08T17:30:00", "timezone": "Asia/Shanghai"
+}
+```
+
+Use `priority` values `none` (普通), `low` (低), `medium` (重要) or `high` (紧急).
+Planning, deadlines and priority never implicitly set a reminder. Use `reminderAt` for one-off notifications.
+
+For recurring work, send local occurrence times. The runtime creates a series and returns
+`{ task: <first instance>, series }`. Use `{"kind":"daily"}` or the weekly rule below.
+Deadlines are per instance. Any attachments supplied here belong to the first instance only.
+
+```json
+{
+  "title": "评审", "priority": "high", "timezone": "Asia/Shanghai",
+  "repeat": { "kind": "weekly", "weekdays": [1, 3, 5] },
   "scheduledTime": "09:00", "reminderTime": "08:50", "startDate": "2026-09-08", "endDate": null
 }
 ```
-When `repeat` is present the runtime creates a Series and returns `{ task: <first instance>, series }`.
+
+### UpdateTaskInput
+
+Omit fields to preserve them. To clear an estimate, send `"estimateMinutes": null` (`edit --clear-estimate`).
+Zero is a valid estimate. Reset priority with `"priority": "none"`. Use `"reminderAt": null` to cancel a reminder.
+Setting a date or instant replaces the other member of the corresponding plan or deadline pair.
+To clear either pair, send both members as null. Pass `expectedVersion` from the task you read.
+
+```json
+{ "expectedVersion": 3, "priority": "medium", "estimateMinutes": null, "reminderAt": null }
+```
+
+CLI edits accept repeated `--remove-attachment ID` together with `--attach PATH` to remove and add files in a single versioned update.
+[Task field reference](../skills/todocue/references/task-fields.md) maps the API to the CLI and MCP.
 
 ### TodayResult
 
@@ -163,13 +226,14 @@ data: {"seq":42,"type":"task.updated","at":"…Z","id":"t_…"}
 ```
 Event types: `reminder.fired`, `task.created`, `task.updated`, `task.deleted` (`id` is the removed task;
 `related.seriesId` when it was a series instance), `series.created`, `series.updated`, `reminder.updated`
-(`related.taskId`), `day.changed`, `runtime.started`. A `: ping` comment is sent every 15s.
+(`related.taskId` for a task, or `id` = `policy` or `focus` for rescheduling), `focus.updated`, `day.changed`, `runtime.started`. A `: ping` comment is sent every 15s while subscribed to a running worker.
 Clients subscribe first, then load snapshots; on reconnect they must re-sync (`/v1/today`, `/v1/tasks`).
 
 ## Notification click → app
 
-The notification helper opens `todocue://task/<taskId>` on click; the macOS app registers the scheme
-and reveals the task in the side panel.
+The notification body opens the task or periodic rule in the appropriate data directory. Detail links do not change state. Windows Toast buttons can complete or snooze for 10 or 60 minutes without opening the panel. On cold and warm activation, the native host validates the directory and forwards only the opaque action ticket to `POST /v1/toast-actions`, using Bearer authentication and a JSON body containing only `{ticket}`. Do not send query parameters or an `Idempotency-Key`. This endpoint is not exposed through the WebView bridge.
+
+Tickets are scoped to one data directory, target, reminder version or periodic occurrence/round, and expiration time. SQLite stores digests only. A successful action invalidates the entire group and returns `{ok:true,action,taskId?}` or `{ok:true,action,periodicId?}`. Actions are `complete`, `snooze10`, `snooze60`. Expired, stale or already consumed tickets return HTTP 409. Never log or replay a ticket.
 
 ## Attachments
 
@@ -210,7 +274,7 @@ explicitly; series generation never duplicates attachment bytes automatically.
 
 ## Reminder Cue events
 
-The scheduler emits `reminder.fired` once per reminder, independently of system notification success:
+When privacy is off, the scheduler emits `reminder.fired` for an eligible primary reminder or group, independently of system notification success. Early previews and follow-ups do not emit an extra Cue:
 
 ```json
 { "seq": 43, "type": "reminder.fired", "at": "…Z", "id": "r_…",
@@ -250,7 +314,7 @@ A reminder includes normalized configuration, `id`, configuration `version`, sta
 
 `fixed` slots are anchored separately to each window: first at start + interval, ending strictly before the end. Completing does not shift the grid. `after_completion` waits for confirmation; completion re-arms from confirmation + interval. Creation/resume inside a window starts from now; a target outside a window moves to the next window's start + a full interval. Waiting survives breaks within the day but resets on the next selected local date. Follow-up (`after_completion` only): when a cue has been shown (`displayed`/`submitted`) and `followUpMinutes` pass inside an active window with no answer, the runtime offers the **same occurrence** again as the next `round` and increments its `followUps`, at most 3 times; after that the occurrence simply stays pending (`state: "waiting"`). A snooze counts as an answer and resets `followUps` to 0. A startup/wake pass restarts the wait before the next follow-up (time the machine was off is not time the cue was ignored); `scheduledAt`, and so the overdue time, is untouched. Snooze keeps the same occurrence with a new round; a fixed snooze reaching the next grid slot merges into that slot. Snooze outside active hours or beyond the occurrence's local date is not sent; rolling reminders keep waiting. Pauses and edits invalidate old instances.
 
-Runtime checks every five seconds. Startup/wake skips missed periodic reminders, with no catch-up notifications. A rolling timer that missed an undelivered occurrence starts from recovery time; an already delivered waiting occurrence persists within its active day. Nonexistent DST wall-clock slots are skipped, fixed folded slots fire only at their first occurrence. Rolling intervals use elapsed time within actual active UTC segments; a nonexistent window boundary does not discard its valid portion, and a fold that leaves the window restarts the interval at the next active segment. Rules retain their IANA timezone when the system zone changes.
+The runtime schedules work for the next due reminder, retry, periodic transition or day boundary. Changes reschedule the timer; a lightweight clock check every five seconds detects wake and clock jumps without an idle database scan. Startup/wake skips missed periodic reminders, with no catch-up notifications. A rolling timer that missed an undelivered occurrence starts from recovery time; an already delivered waiting occurrence persists within its active day. Nonexistent DST wall-clock slots are skipped, fixed folded slots fire only at their first occurrence. Rolling intervals use elapsed time within actual active UTC segments; a nonexistent window boundary does not discard its valid portion, and a fold that leaves the window restarts the interval at the next active segment. Rules retain their IANA timezone when the system zone changes.
 
 ### Away from the computer
 
@@ -270,7 +334,7 @@ Finished instance records are retained for 30 days; the current waiting/diagnost
 
 ## Cross-platform desktop preview
 
-The `/v1` endpoints, SQLite format and CLI JSON shapes remain compatible. The Rust host reads the local connection file, restricts requests to its authenticated loopback API, and forwards parsed SSE events; the WebView receives task data but never the token. The portable client adds board, move/reset/undo and periodic claim/receipt/preview methods for existing endpoints.
+Existing `/v1` paths and CLI JSON shapes remain available, but task deletion now moves to Trash. SQLite migrates to schema v5; never point an older runtime at a migrated database. The Rust host reads the local connection file, restricts requests to its authenticated loopback API, and forwards parsed SSE events; the WebView receives task data but never the token. The portable client adds board, move/reset/undo and periodic claim/receipt/preview methods for existing endpoints.
 
 On Windows, notification authorization reports the current system setting. Disabled notifications require the user to enable TodoCue in Settings; `request-authorization` does not pretend to present a macOS permission prompt. Notifications use `todocue://task/<id>?home=<registered-id>` and `todocue://periodic/<id>?home=<registered-id>`. The opaque directory identifier resolves through current-user installation records, never carries a token or a raw path, and must belong to the receiving installation. Unknown identifiers are rejected instead of opening the default data directory. Cold-launch targets wait for the renderer and local runtime before being consumed; warm launches are scoped to the same data directory. Legacy targets without the query continue to open the current installation's remembered directory. The standalone background service and notifier do not depend on the UI process.
 

@@ -5,13 +5,12 @@ import { TodoCueClient, resolveHome } from "@todocue/server";
 import { registerTaskCommands } from "./commands/tasks.js";
 import { registerPeriodicCommands } from "./commands/periodic.js";
 import { registerOpsCommands } from "./commands/ops.js";
-import { serveMcp } from "./commands/mcp.js";
 import { printError } from "./output.js";
 
 const program = new Command();
 program
   .name("todocue")
-  .description("TodoCue: local task runtime for humans (macOS UI) and agents (CLI / MCP / Local API)")
+  .description("TodoCue: local task runtime for humans (Windows and macOS) and agents (CLI / MCP / Local API)")
   .version(RUNTIME_VERSION)
   .option("--json", "machine-readable JSON output")
   .option("--home <dir>", "TodoCue home (default ~/.todocue or $TODOCUE_HOME)")
@@ -36,8 +35,9 @@ registerOpsCommands(program, { client, out, home });
 program
   .command("mcp")
   .description("run the MCP server over stdio (for coding agents)")
-  .action(() => {
-    serveMcp(client);
+  .action(async () => {
+    const { serveMcp } = await import("./commands/mcp.js");
+    await serveMcp(client);
   });
 
 program.parseAsync(process.argv).catch((err: unknown) => {
