@@ -64,6 +64,23 @@ Drag the TodoCue logo, app title, or empty area in the top bar to move the panel
 - **Reminders that follow through.** Repeat tasks, set reminders, snooze, and undo completion. Closing the panel leaves the background reminder service running.
 - **Your data stays yours.** Tasks live in `~/.todocue/todocue.sqlite`. Replacing, removing, or reinstalling the app keeps that directory intact.
 
+### Windows desktop presence (source build)
+
+After the panel closes, a small edge bar shows how many tasks remain today. Hover for 250 ms to see the first five tasks, or click to review any unhandled reminders. Drag it anywhere and release to snap to the nearest edge. In **Settings → Desktop**, choose whether to follow the pointer across displays, stay on one screen or use only the tray. Existing preferences survive upgrades.
+
+| Task | How to do it |
+| --- | --- |
+| Add a task without opening the panel | **＋ Add task**. Type a title and press `Enter`, or choose a priority and reminder first. Tomorrow’s reminder keeps the task on Today. [Quick add demo](assets/readme/dinggao-quick.webp) |
+| Handle a reminder | Complete it, snooze for 10 minutes or an hour, or enter a custom duration. A blue dot marks unhandled reminders after the bar retracts. [Reminder demo](assets/readme/dinggao-reminders.webp) |
+| Capture a list or selection | `Ctrl+Alt+N` opens capture. Start typing to choose a day and priority. `Ctrl+Alt+Shift+N` requests selected text from the foreground app. Review suggested schedules and multiline entries before saving. |
+| Organize your day | Press `Ctrl+K` in the panel to find tasks and tools. Try the [inbox and batch actions](docs/inbox.md), [checklists](docs/checklists.md), focus timer, planner or [workflow links](docs/workflow.md). |
+
+Use **Settings → Notifications** to test system notifications or hide details. For custom snooze times, use **Task details → Snooze** or the reminder center. Snoozing leaves plans and deadlines unchanged. For an urgent reminder, edit the task, set **Priority → High**, and choose a reminder time. [Priority guide](assets/readme/dinggao-priority.png) · [Hover demo](assets/readme/dinggao-hover.webp) · [Edge bar behavior](docs/design/windows-dinggao.md)
+
+Run `npm run dinggao:build` and open the generated `Dinggao.html` to try the [panel](assets/readme/dinggao-light.png), [edge docking](assets/readme/dinggao-dock.png) and [quick add](assets/readme/dinggao-quick-add.png) offline. The demo stores examples in the browser and sends no system notifications.
+
+**Upgrade notes.** These changes apply to source builds. The published v0.10.3 installers predate them. Back up the entire data directory before upgrading to database schema v5. Use the pre-upgrade copy for rollback. See [installation and restore instructions](docs/qa/windows-resident.md).
+
 ## Small reminders, on your schedule
 
 Ask your Agent: “Remind me to move every half hour on Monday, Wednesday and Saturday, 9 AM–6 PM.” The Skill creates one periodic rule in one call and reports its schedule and next reminder. To create directly, choose **New periodic reminder** in the panel menu, pick Movement / Eyes / Water / Custom (each fills a suitable interval and timing), and click the interval, days or time window. Time zone stays folded until needed.
@@ -99,7 +116,11 @@ Windows: choose `Windows-x64-setup.exe` or `Windows-arm64-setup.exe`. The curren
 
 ## Install the Skill
 
-Install and open TodoCue once, then use the [Skills CLI](https://github.com/vercel-labs/skills) to install the Skill for your local Agent. This command requires Node.js / npx. Follow the prompts to select Claude Code, Codex, Cursor, or another supported client:
+The [task field reference](skills/todocue/references/task-fields.md) maps each create and update field to CLI options and MCP inputs. Urgent maps to `high`. Specify a reminder time separately to request a notification. Use the desktop app to manage checklists, order tasks manually, restore deleted items, or set global notification preferences.
+
+**On Windows**, open TodoCue once. If your Agent can import a local Skill, select the entire `%LOCALAPPDATA%\Programs\TodoCue\skills\todocue` folder (adjust for custom installs). The bundled CLI needs no global Node.js. For MCP, use the absolute path to `todocue-cli.exe` and pass `--home`, the absolute data directory and `mcp` as separate arguments. See [Windows setup and troubleshooting](skills/todocue/references/windows.md).
+
+Alternatively, use the [Skills CLI](https://github.com/vercel-labs/skills) to install from the upstream repository. This may differ from the Skill bundled with a local build. The command requires Node.js / npx. Follow the prompts to select Claude Code, Codex, Cursor, or another supported client:
 
 ```bash
 npx skills add NanmiCoder/TodoCue --skill todocue -g
@@ -109,7 +130,7 @@ For WorkBuddy or clients not listed by the installer, import the repository's [`
 
 Then ask: “Use TodoCue to add a task to summarize this week's progress, plan it for today, put it under Work, and estimate 25 minutes.” Keep using natural language to query, reschedule, set reminders, and complete tasks.
 
-The Agent must have access to the same computer where TodoCue is installed and permission to run local commands. Loading the Skill in a remote or cloud-only environment does not give it access to this computer's tasks. The app's quick-add field saves a task title; dates and reminders can be set in the form.
+The Agent must have access to the same computer where TodoCue is installed and permission to run local commands. Loading the Skill in a remote or cloud-only environment does not give it access to this computer's tasks.
 
 MCP is an optional entry point via `todocue mcp`. For custom integrations, see the [Local API documentation](docs/api.md).
 
@@ -137,13 +158,13 @@ The shared DMG is written to `apps/desktop/build/`. On Windows use `npm run wind
 | `packages/cli`, `packages/shared` | CLI / MCP interfaces and shared contracts |
 | `skills/todocue` | Distributable Agent Skill |
 
-Use `npm run dev:serve` for development and `TODOCUE_HOME` to isolate development data. Pushing a `vX.Y.Z` tag triggers GitHub Actions to build, sign, notarize, and release both Mac and both Windows architectures.
+Use `npm run dev:serve` for development and `TODOCUE_HOME` to isolate development data. For future `vX.Y.Z` tags, the release workflow builds two signed and notarized Mac DMGs plus unsigned online and offline Windows installers for x64 and ARM64.
 
 [Release guide (中文)](docs/github-release.md) · [Implementation and QA (中文)](docs/implementation-plan.md) · [Open an issue](https://github.com/NanmiCoder/TodoCue/issues)
 
 </details>
 
-The shared desktop client is now the production build. Use `npm run desktop:dev` with isolated data for development. The `Release desktop (Mac and Windows)` workflow checks all four installers before publication. [Setup](apps/desktop/README.md), [migration/QA status](docs/desktop-migration.md), and [handoff](docs/desktop-handoff.md) distinguish tested behavior from outstanding hardware acceptance. Earlier preview evidence remains in [UI comparison](docs/qa/desktop-p1-ui/README.md), [independent review fixes](docs/qa/desktop-review-fixes/README.md), and [offline startup fix](docs/qa/desktop-macos-runtime/README.md).
+The shared desktop client is now the production build. Use `npm run desktop:dev` with isolated data for development. This checkout's `Release desktop (Mac and Windows)` workflow checks six installers (two Mac and four Windows) before publication. [Setup](apps/desktop/README.md), [migration/QA status](docs/desktop-migration.md), and [handoff](docs/desktop-handoff.md) distinguish tested behavior from outstanding hardware acceptance. Earlier preview evidence remains in [UI comparison](docs/qa/desktop-p1-ui/README.md), [independent review fixes](docs/qa/desktop-review-fixes/README.md), and [offline startup fix](docs/qa/desktop-macos-runtime/README.md).
 
 ## License
 
