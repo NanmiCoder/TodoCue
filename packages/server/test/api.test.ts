@@ -165,7 +165,9 @@ describe("local api", () => {
     const res = await client.testNotification({ title: "测试", body: "正文" });
     expect(res.ok).toBe(true);
     expect(res.channel).toBe("memory");
-    expect(notifier.delivered.at(-1)).toMatchObject({ title: "测试", body: "正文", thread: "todocue.test" });
+    expect(notifier.delivered.at(-1)).toMatchObject({ title: "测试", body: "正文", thread: "todocue.test", english: { title: "测试", body: "正文" } });
+    await client.testNotification();
+    expect(notifier.delivered.at(-1)?.english?.title).toBe("TodoCue test notification");
   });
 
   it("series endpoints", async () => {
