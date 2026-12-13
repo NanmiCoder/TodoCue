@@ -1,5 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[cfg(windows)]
+#[path = "../runtime_supervisor.rs"]
+mod runtime_supervisor;
+#[cfg(windows)]
 #[path = "../windows_home.rs"]
 mod windows_home;
 #[cfg(windows)]
@@ -7,9 +10,8 @@ fn main() {
     use serde::Deserialize;
     use std::{
         fs,
-        os::windows::{io::AsRawHandle, process::CommandExt},
+        os::windows::process::CommandExt,
         process::{Command, Stdio},
-        time::Duration,
     };
     use windows::{
         core::HSTRING,
@@ -39,6 +41,12 @@ fn main() {
         let spec: Spec = serde_json::from_slice(&fs::read(
             std::path::Path::new(&home).join("windows-runtime.json"),
         )?)?;
+        if windows_home::home_id(std::path::Path::new(&spec.home))
+            != windows_home::home_id(std::path::Path::new(&home))
+            || dunce::canonicalize(&home)? != dunce::canonicalize(&spec.home)?
+        {
+            return Err("Runtime manifest belongs to another data directory".into());
+        }
         let mutex = unsafe {
             CreateMutexW(
                 None,
@@ -76,34 +84,32 @@ fn main() {
             )?;
         }
         fs::create_dir_all(std::path::Path::new(&home).join("logs"))?;
-        loop {
-            let log = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(std::path::Path::new(&home).join("logs/windows-runtime.log"))?;
-            let mut command = Command::new(&spec.node_path);
-            command
-                .arg(&spec.cli_entry)
-                .arg("--home")
-                .arg(&spec.home)
-                .arg("serve")
-                .env("TODOCUE_NOTIFIER", &spec.notifier_path)
-                .env("TODOCUE_HOME", &spec.home)
-                .stdin(Stdio::null())
-                .stdout(Stdio::from(log.try_clone()?))
-                .stderr(Stdio::from(log))
-                .creation_flags(0x08000000);
-            if let Some(port) = spec.port {
-                command.arg("--port").arg(port.to_string());
-            }
-            let mut child = command.spawn()?;
-            if unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) }.is_err() {
-                let _ = child.kill();
-                return Err("Could not supervise runtime process".into());
-            }
-            let _ = child.wait()?;
-            std::thread::sleep(Duration::from_secs(3));
-        }
+        let log = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(std::path::Path::new(&home).join("logs/windows-runtime.log"))?;
+        let mut command = Command::new(&spec.node_path);
+        command
+            .arg(&spec.cli_entry)
+            .arg("--home")
+            .arg(&spec.home)
+            .arg("serve")
+            .env("TODOCUE_NOTIFIER", &spec.notifier_path)
+            .env("TODOCUE_HOME", &spec.home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(log))
+            .creation_flags(0x08000000);
+        let port = spec.port.unwrap_or_else(|| {
+            std::env::var("TODOCUE_PORT")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(47831)
+        });
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(runtime_supervisor::run(command, job.0, port))
     })();
     if result.is_err() {
         std::process::exit(1);
