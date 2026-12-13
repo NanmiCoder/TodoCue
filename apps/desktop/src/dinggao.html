@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>TodoCue · 定稿</title>
+  <style>
+    @font-face { font-family: Inter; src: url(data:font/woff2;base64,%%INTER%%) format("woff2"); font-weight: 100 900; }
+    @font-face { font-family: "JetBrains Mono"; src: url(data:font/woff2;base64,%%MONO%%) format("woff2"); font-weight: 100 800; }
+    :root {
+      --paper: #fff; --ink: #050608; --muted: #626974; --rule: #0506081a; --soft: #f8f9fb; --blue: #2465ea;
+      --mono: "JetBrains Mono", Consolas, monospace;
+      --ease: cubic-bezier(.22, .94, .27, 1.09);
+      font: 450 15px/1.55 Inter, "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
+      color-scheme: light; background: var(--paper); color: var(--ink); font-variant-numeric: tabular-nums;
+    }
+    :root.dark {
+      --paper: #050608; --ink: #f8f9fb; --muted: #a5adb9; --rule: #ffffff24; --soft: #ffffff0c; --blue: #c6e9ff;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    [hidden] { display: none !important; }
+    button, input { appearance: none; font: inherit; color: inherit; background: none; padding: 0; border: 0; }
+    button { cursor: pointer; border-radius: 9px; transition: background .16s ease, color .16s ease, transform .24s var(--ease); }
+    button:active { transform: scale(.96); }
+    button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    button:disabled { opacity: .33; cursor: default; }
+    input { min-width: 0; outline: 0; flex: 1; }
+    input::placeholder { color: var(--muted); }
+    main { width: min(520px, 100% - 64px); margin: 0 auto; padding: clamp(92px, 14vh, 152px) 0 92px; }
+    header, .summary, nav, form, .line, .controls, .base, #handle { display: flex; align-items: center; }
+    header, .summary, .base { justify-content: space-between; }
+    header strong { font-size: 17px; font-weight: 670; letter-spacing: -.04em; }
+    .controls { gap: 4px; }
+    .icon { width: 34px; height: 34px; display: grid; flex: none; place-items: center; color: var(--muted); }
+    .icon:not(:disabled):hover { color: var(--ink); background: var(--soft); }
+    .summary { margin: clamp(22px, 5vh, 48px) 0 18px; gap: 8px; }
+    h1 { margin: 0; font-size: clamp(24px, 6.6vw, 39px); font-weight: 600; line-height: 1.35; letter-spacing: -.055em; }
+    #weekday { display: inline-block; font-size: 15px; font-weight: 480; letter-spacing: 0; margin-left: 12px; color: var(--muted); }
+    p { margin: 0; }
+    #stats { margin-top: 7px; font-size: 14px; color: var(--muted); }
+    .meter { position: relative; display: block; flex: none; }
+    .meter canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #day { width: clamp(96px, 26vw, 132px); aspect-ratio: 1; margin-right: -7px; }
+    nav { gap: 28px; border-bottom: 1px solid var(--rule); }
+    nav button { font-size: 14px; color: var(--muted); position: relative; padding: 11px 0; }
+    nav button[aria-pressed=true], nav button:hover { color: var(--ink); }
+    nav button[aria-pressed=true]::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: currentColor; }
+    form { margin: 20px 0 8px; gap: 10px; padding: 6px 8px 6px 16px; border-radius: 14px; background: var(--soft); border: 1px solid var(--rule); }
+    form:focus-within { border-color: var(--ink); }
+    #submit { color: var(--paper); background: var(--ink); border-radius: 50%; width: 32px; height: 32px; }
+    #submit:not(:disabled):hover { color: var(--paper); background: var(--ink); }
+    .line { gap: 8px; padding: 11px 0; border-bottom: 1px solid var(--rule); min-height: 60px; }
+    .label { padding: 5px 0; min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; text-decoration-thickness: 1px; }
+    .label:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .line.done .label { color: var(--muted); text-decoration: line-through; }
+    .line input { border-bottom: 1px solid currentColor; }
+    .line .remove { opacity: 0; }
+    .line:is(:hover, :focus-within) .remove { opacity: 1; }
+    #empty { text-align: center; color: var(--muted); font-size: 14px; padding: 38px 0; }
+    #feedback { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); min-height: 46px; font-size: 13px; }
+    #undo { color: var(--ink); text-decoration: underline; padding: 6px; }
+    #alert { color: var(--muted); font-size: 13px; }
+    #dock {
+      position: fixed; z-index: 1; overflow: hidden; background: #050608; color: #f8f9fb; user-select: none;
+      --muted: #a5adb9; --ink: #f8f9fb; --soft: #ffffff14; --rule: #ffffff20; --blue: #c6e9ff;
+      --width: 64px; --height: 32px; --radius: 32px;
+      width: min(var(--width), 100% - 16px); height: min(var(--height), 100% - 16px); border-radius: var(--radius);
+      box-shadow: 0 6px 18px -4px #0506084d, 0 3px 8px -2px #2465ea18;
+      transition: width .32s var(--ease), height .36s var(--ease), border-radius .26s var(--ease), left .32s var(--ease), top .32s var(--ease);
+    }
+    #dock::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff22; }
+    #dock.dragging { transition: none; }
+    #dock.side:not(.expanded) { --width: 32px; }
+    #dock.expanded { --width: 360px; --radius: 24px; display: flex; flex-direction: column; }
+    #handle { position: relative; flex: none; width: 100%; height: 100%; touch-action: none; outline-offset: -3px; overflow: hidden; border-radius: inherit; }
+    #handle:active { cursor: grabbing; transform: none; }
+    #dock.expanded #handle { height: 64px; }
+    #dockMeter { width: 64px; height: 32px; border-radius: 20px; overflow: hidden; }
+    #dock.side:not(.expanded) #dockMeter { transform: translateX(-16px) rotate(90deg); }
+    #dock.expanded #dockMeter { width: calc(100% - 24px); margin-inline: 12px; }
+    #handleText { display: none; position: absolute; z-index: 1; left: 54px; font-weight: 560; white-space: nowrap; font-size: 17px; }
+    #dock.expanded #handleText { display: block; }
+    #dock.expanded:not(.dragging) :is(#handleText, #mini, .base) { animation: reveal .1s .134s both; }
+    @keyframes reveal { from { opacity: 0; } to { opacity: 1; } }
+    #mini { width: 100%; overflow: auto; scrollbar-width: thin; flex: 1; padding: 0 12px; }
+    #mini .line { height: 54px; min-height: 0; border: 0; border-radius: 12px; padding: 0 6px; font-size: 14px; }
+    #mini .line:hover { background: var(--soft); }
+    #mini .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #mini p { color: var(--muted); font-size: 14px; padding: 14px 10px; }
+    .base { flex: none; height: 52px; margin: 0 20px; border-top: 1px solid var(--rule); }
+    .base button { font-size: 13px; padding: 8px 0; }
+    .base button:first-child { color: var(--muted); }
+    .base button:hover { text-decoration: underline; text-underline-offset: 3px; }
+    #dock:not(.expanded) :is(#mini, .base, #quick), #dock.composing :is(#handle, #mini, .base) { display: none; }
+    .label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+    #quick { overflow: auto; width: 100%; padding: 0 19px 10px; font-size: 13px; }
+    #quick > div { display: flex; align-items: center; gap: 5px; }
+    #quick input { user-select: text; caret-color: var(--blue); }
+    #quickTitle { font-size: 16px; }
+    #quick .heading { height: 52px; gap: 10px; margin-bottom: 8px; border-bottom: 1px solid var(--rule); }
+    #quick .heading::before {
+      content: ""; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px #fff6;
+      background: linear-gradient(160deg, #fff 5%, #d5efff 23%, #659fea 47%, #184580 71%, #99cdff 89%);
+    }
+    #quickCancel { font-size: 20px; color: var(--muted); width: 24px; }
+    #quick .choices { margin-bottom: 6px; height: 32px; }
+    #quick .choices span { width: 51px; flex: none; color: var(--muted); }
+    #quick .choices button { white-space: nowrap; background: #ffffff0e; color: #c5cdd7; border-radius: 11px; flex: 1 auto; padding: 0 6px; height: 100%; }
+    #quick .choices button:hover, #quickCancel:hover { background: #ffffff20; }
+    #quick .choices button[aria-pressed=true] { background: #18335f; color: #cbe6ff; font-weight: 620; }
+    #quick .choices button[aria-pressed=true]:hover { background: #224581; }
+    #quick .choices #customClock { flex-basis: 58%; }
+    #quickClock { flex: 0 1 150px; font: 650 13px/24px var(--mono); border-bottom: 1px solid var(--muted); }
+    #quickClock:focus { border-color: #72bfff; }
+    #quick .actions { gap: 8px; margin-top: 9px; }
+    #quickHint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+    #quickHint.error { color: #ffa898; }
+    #quickSubmit { width: 93px; height: 34px; border-radius: 11px; background: #2066d0; color: #fff; font-weight: 600; }
+    #quickSubmit:hover { background: #2677ec; }
+    @media (max-width: 370px) {
+      #quick { padding-inline: 10px; font-size: 12px; }
+      #quick .choices span { width: 36px; }
+      #quick .choices button { padding-inline: 3px; }
+      #quickClock { flex-basis: 133px; font-size: 12px; }
+    }
+    @media (hover: none) { .line .remove { opacity: 1; } }
+    @media (max-width: 420px) {
+      main { width: calc(100% - 44px); padding-top: 68px; }
+      #weekday { font-size: 13px; margin-left: 6px; }
+      #stats { font-size: 12px; }
+      nav { gap: 22px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+  </style>
+</head>
+<body>
+  <aside id="dock" style="left:calc(50% - 32px); top:8px" aria-label="悬浮清单">
+    <button type="button" id="handle" aria-controls="mini" aria-expanded="false">
+      <span id="handleText">今日待办</span>
+      <span class="meter" id="dockMeter" aria-hidden="true"><canvas></canvas><canvas></canvas></span>
+    </button>
+    <div id="mini"></div>
+    <div class="base">
+      <button id="quickAdd">＋ 添加待办</button><button id="open">打开面板 ↗</button>
+    </div>
+    <div id="quick" role="group" aria-label="添加今日待办" hidden>
+      <div class="heading">
+        <input id="quickTitle" aria-label="浮条新待办" autocomplete="off" placeholder="添加今日待办" maxlength="500">
+        <button id="quickCancel" aria-label="取消添加" title="取消添加 · Esc">×</button>
+      </div>
+      <div class="choices" role="group" aria-label="优先级">
+        <span>优先级</span>
+        <button data-priority="none">普通</button><button data-priority="low">低</button>
+        <button data-priority="medium">重要</button><button data-priority="high">紧急</button>
+      </div>
+      <div class="choices" role="group" aria-label="提醒">
+        <span>提醒</span>
+        <button data-alert="off">无</button><button data-alert="ten">10 分钟</button>
+        <button data-alert="hour">1 小时</button><button data-alert="morning">明早 9 点</button>
+      </div>
+      <div class="choices" role="group" aria-label="指定提醒时间">
+        <span>指定</span>
+        <button data-day="0">今天</button><button data-day="1">明天</button>
+        <button id="customClock">自定义日期和时间 ›</button>
+        <input id="quickClock" aria-label="提醒日期和时间" placeholder="YYYY-MM-DD HH:mm" autocomplete="off" spellcheck="false" maxlength="24" hidden>
+      </div>
+      <div class="actions">
+        <span id="quickHint" role="status"></span>
+        <button id="quickSubmit" aria-label="添加到今天" title="回车添加 · Esc 取消">添加 ↵</button>
+      </div>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <strong>TodoCue</strong>
+      <div class="controls"><button class="icon" id="theme"></button><button class="icon" id="minimize" aria-label="收起到悬浮条" title="收起到悬浮条"></button></div>
+    </header>
+    <div class="summary">
+      <div><h1><time id="date"></time><span id="weekday"></span></h1><p id="stats" aria-live="polite"></p></div>
+      <div class="meter" id="day" role="img"><canvas></canvas><canvas></canvas></div>
+    </div>
+    <nav aria-label="筛选任务"><button data-view="all" aria-pressed="true">全部</button><button data-view="open" aria-pressed="false">待办</button><button data-view="done" aria-pressed="false">已完成</button></nav>
+    <form><input aria-label="新待办" id="new" autocomplete="off" placeholder="添加待办…" maxlength="500" required><button class="icon" id="submit" aria-label="添加" title="添加" disabled></button></form>
+    <div id="tasks"></div><p id="empty"></p>
+    <div id="feedback" role="status"><span></span><button id="undo" hidden>撤销</button></div>
+    <p id="alert" role="alert"></p>
+  </main>
+  <script type="text/plain" id="font-licenses">%%LICENSES%%</script>
+  <script type="module">
+    %%INSTRUMENT%%
+
+    const select = selector => document.querySelector(selector);
+    const dock = select("#dock");
+    const handle = select("#handle");
+    const input = select("#new");
+    const quick = select("#quick");
+    const quickClock = select("#quickClock");
+    const quickTitle = select("#quickTitle");
+    const quickSubmit = select("#quickSubmit");
+    const main = select("main");
+    const list = select("#tasks");
+    const mini = select("#mini");
+    const theme = select("#theme");
+    const saveKey = "todocue.dinggao.v1";
+    const notifyStorage = () => { select("#alert").textContent = "浏览器没有保存更改，关闭前请先复制任务。"; };
+    let tasks = [];
+    let dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    let edge = "top";
+    let anchor = .5;
+    let view = "all";
+    let undo = null;
+    let feedbackTimer;
+    try {
+      const saved = JSON.parse(localStorage.getItem(saveKey) ?? "{}");
+      if (Array.isArray(saved.tasks)) tasks = saved.tasks.filter(task => task && typeof task.title === "string" && typeof task.done === "boolean");
+      if (typeof saved.dark === "boolean") dark = saved.dark;
+      if (["top", "right", "bottom", "left"].includes(saved.edge)) edge = saved.edge;
+      if (Number.isFinite(saved.anchor)) anchor = Math.min(1, Math.max(0, saved.anchor));
+    } catch { notifyStorage(); }
+    function save() {
+      try {
+        localStorage.setItem(saveKey, JSON.stringify({ tasks, dark, edge, anchor }));
+        select("#alert").textContent = "";
+      } catch { notifyStorage(); }
+    }
+    function dateLabel() {
+      const now = new Date();
+      select("#date").textContent = `${now.getMonth() + 1}月${now.getDate()}日`;
+      select("#weekday").textContent = now.toLocaleDateString("zh-CN", { weekday: "short" });
+      setTimeout(dateLabel, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now + 100);
+    }
+    dateLabel();
+    const shapes = {
+      arrow: "M10 16V4M5 9l5-5 5 5", check: "M6 10l2.6 2.8L14 7.2", minus: "M4 10h12",
+      close: "M5.5 5.5l9 9m0-9-9 9", moon: "M15 12a8 8 0 0 1-7-9A7.4 7.4 0 1 0 17 12Z",
+      sun: "M10 6a4 4 0 1 0 .01 0M10 1v2m0 14v2M1 10h2m14 0h2M3.6 3.6 5 5m10 10 1.4 1.4m0-12.8L15 5M5 15l-1.4 1.4",
+    };
+    function icon(button, kind, color) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 60;
+      canvas.style.width = canvas.style.height = "20px";
+      canvas.setAttribute("aria-hidden", "true");
+      const brush = canvas.getContext("2d");
+      brush.scale(3, 3);
+      brush.lineWidth = 1.45;
+      brush.lineCap = brush.lineJoin = "round";
+      brush.strokeStyle = color;
+      if (kind === "circle" || kind === "check") {
+        brush.beginPath();
+        brush.arc(10, 10, 7.5, 0, Math.PI * 2);
+        brush.stroke();
+      }
+      if (shapes[kind]) brush.stroke(new Path2D(shapes[kind]));
+      button.replaceChildren(canvas);
+    }
+    const attach = (selector, state, pointerHost) => {
+      const host = select(selector);
+      return mountInstrument(host, host.children[0], host.children[1], state, pointerHost);
+    };
+    const gauge = attach("#day", { ...gaugeValue(0, 0, 0), dark });
+    const capsuleState = { dock: true, fraction: null, readout: "00", dark: true, vertical: false };
+    const capsule = attach("#dockMeter", capsuleState, handle);
+    let expanded = false;
+    let drag = null;
+    let released = null;
+    let suppressClick = false;
+    let expandTimer;
+    let dismissTimer;
+    let hoverOrigin = null;
+    let pinned = false;
+    const clamp = (value, maximum) => Math.max(8, Math.min(maximum - 8, value));
+    const onSide = placement => placement === "left" || placement === "right";
+    const work = document.documentElement;
+    const trackLength = placement => onSide(placement) ? work.clientHeight : work.clientWidth;
+    const barLength = 64;
+    const travel = length => Math.max(0, length - barLength - 2 * 8);
+    const center = length => length / 2 + (anchor - .5) * travel(length);
+    function place() {
+      const side = onSide(edge);
+      dock.classList.toggle("side", side);
+      const vertical = side && !expanded;
+      if (capsuleState.vertical !== vertical) {
+        capsuleState.vertical = vertical;
+        capsule.update(capsuleState);
+      }
+      const height = quick.hidden ? 116 + 54 * Math.max(1, mini.childElementCount) : 222;
+      const {clientWidth, clientHeight} = work;
+      const wide = Math.min(clientWidth - 16, expanded ? 360 : side ? 32 : barLength);
+      const tall = Math.min(clientHeight - 16, expanded ? height : side ? barLength : 32);
+      dock.style.setProperty("--height", `${tall}px`);
+      if (drag && suppressClick) {
+        dock.style.left = `${Math.max(0, Math.min(clientWidth - wide, drag.centerX - wide / 2))}px`;
+        dock.style.top = `${Math.max(0, Math.min(clientHeight - tall, drag.centerY - tall / 2))}px`;
+        return;
+      }
+      dock.style.left = `${clamp(side ? (edge === "left" ? 8 : clientWidth) : center(clientWidth) - wide / 2, clientWidth - wide)}px`;
+      dock.style.top = `${clamp(side ? center(clientHeight) - tall / 2 : (edge === "top" ? 8 : clientHeight), clientHeight - tall)}px`;
+    }
+    function cancelHover() {
+      hoverOrigin = null;
+      clearTimeout(expandTimer);
+      clearTimeout(dismissTimer);
+    }
+    function waitForStill(event) {
+      hoverOrigin = { left: event.clientX, top: event.clientY };
+      clearTimeout(expandTimer);
+      expandTimer = setTimeout(() => {
+        hoverOrigin = null;
+        setExpanded(true);
+      }, 250);
+    }
+    function setExpanded(next, lock = false) {
+      pinned = lock;
+      expanded = next;
+      dock.classList.toggle("expanded", expanded);
+      handle.setAttribute("aria-expanded", String(expanded));
+      place();
+    }
+    function fold() {
+      cancelHover();
+      toggleQuick(false);
+      setExpanded(false);
+    }
+    function openPanel() {
+      fold();
+      main.hidden = false;
+      input.focus();
+    }
+    window.addEventListener("resize", place);
+    new ResizeObserver(place).observe(work);
+    function startHover(event) {
+      cancelHover();
+      if (pinned || drag || released || event.pointerType === "touch" || event.buttons || expanded) return;
+      waitForStill(event);
+    }
+    dock.addEventListener("pointerenter", startHover);
+    dock.addEventListener("pointermove", event => {
+      if (released && event.isPrimary && (Math.abs(event.clientX - released.left) > 5 || Math.abs(event.clientY - released.top) > 5)) {
+        released = null;
+        startHover(event);
+      }
+      if (!hoverOrigin || !event.isPrimary) return;
+      if (Math.abs(event.clientX - hoverOrigin.left) > 5 || Math.abs(event.clientY - hoverOrigin.top) > 5) waitForStill(event);
+    });
+    dock.addEventListener("pointerleave", () => {
+      cancelHover();
+      if (!drag && !pinned && expanded) dismissTimer = setTimeout(fold, 280);
+    });
+    handle.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || !event.isPrimary || !quick.hidden) return;
+      cancelHover();
+      released = null;
+      suppressClick = false;
+      const bounds = dock.getBoundingClientRect();
+      const compact = bounds.width === (onSide(edge) ? 32 : barLength) && bounds.height === (onSide(edge) ? barLength : 32);
+      const shiftX = compact ? event.clientX - bounds.left - bounds.width / 2 : 0;
+      const shiftY = compact ? event.clientY - bounds.top - bounds.height / 2 : 0;
+      drag = { startX: event.clientX, startY: event.clientY, shiftX, shiftY, id: event.pointerId };
+      handle.setPointerCapture(event.pointerId);
+    });
+    function moveDock(event) {
+      if (drag?.id !== event.pointerId) return;
+      drag.centerX = event.clientX - drag.shiftX;
+      drag.centerY = event.clientY - drag.shiftY;
+      if (!suppressClick) {
+        if (Math.max(Math.abs(event.clientX - drag.startX), Math.abs(event.clientY - drag.startY)) <= 6) return;
+        suppressClick = true;
+        dock.classList.add("dragging");
+        fold();
+      } else {
+        place();
+      }
+    }
+    handle.addEventListener("pointermove", moveDock);
+    handle.addEventListener("pointerup", event => {
+      if (drag?.id !== event.pointerId) return;
+      moveDock(event);
+      if (!suppressClick) {
+        drag = null;
+        return;
+      }
+      const distances = { top: event.clientY, bottom: work.clientHeight - event.clientY, left: event.clientX, right: work.clientWidth - event.clientX };
+      const nearest = Object.keys(distances).reduce((best, side) => distances[side] < distances[best] ? side : best, edge);
+      const rotated = onSide(nearest) !== onSide(edge);
+      const position = onSide(nearest) ? (rotated ? event.clientY : drag.centerY) : (rotated ? event.clientX : drag.centerX);
+      const length = trackLength(nearest);
+      anchor = travel(length) ? Math.max(0, Math.min(1, .5 + (position - length / 2) / travel(length))) : .5;
+      edge = nearest;
+      released = { left: event.clientX, top: event.clientY };
+      drag = null;
+      dock.getBoundingClientRect();
+      dock.classList.remove("dragging");
+      place();
+      save();
+    });
+    function cancelDrag(event) {
+      if (drag?.id !== event.pointerId) return;
+      drag = null;
+      dock.classList.remove("dragging");
+      place();
+    }
+    handle.addEventListener("pointercancel", cancelDrag);
+    handle.addEventListener("lostpointercapture", cancelDrag);
+    handle.onclick = event => {
+      if ((suppressClick && event.detail) || !quick.hidden) return;
+      cancelHover();
+      if (expanded) fold();
+      else setExpanded(true, !event.detail || event.pointerType === "touch");
+    };
+    const priorityLabels = { none: "", low: "低", medium: "重要", high: "紧急" };
+    const pad = value => String(value).padStart(2, "0");
+    const localDay = time => [time.getFullYear(), pad(time.getMonth() + 1), pad(time.getDate())].join("-");
+    const localClock = time => pad(time.getHours()) + ":" + pad(time.getMinutes());
+    const dayFrom = (now, days) => localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 12));
+    let priority = "none";
+    let alertMode = "off";
+
+    function refreshQuick(message = "") {
+      for (const button of quick.querySelectorAll("[data-priority]")) button.setAttribute("aria-pressed", String(priority === button.dataset.priority));
+      for (const button of quick.querySelectorAll("[data-alert]")) button.setAttribute("aria-pressed", String(alertMode === button.dataset.alert));
+      for (const button of quick.querySelectorAll("[data-day]")) {
+        const selected = alertMode === "at" && quickClock.value.startsWith(dayFrom(new Date(), Number(button.dataset.day)) + " ");
+        button.setAttribute("aria-pressed", String(selected));
+      }
+      select("#customClock").hidden = alertMode === "at";
+      quickClock.hidden = alertMode !== "at";
+      const hint = select("#quickHint");
+      hint.classList.toggle("error", Boolean(message));
+      hint.textContent = message || {
+        off: "添加到今日 · 不提醒", ten: "10 分钟后提醒", hour: "1 小时后提醒",
+        morning: "明早 9 点提醒", at: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }[alertMode];
+      hint.title = hint.textContent;
+    }
+    function toggleQuick(editing) {
+      quick.hidden = !editing;
+      dock.classList.toggle("composing", editing);
+      if (editing) {
+        cancelHover();
+        refreshQuick();
+        setExpanded(true, true);
+        quickTitle.focus();
+      }
+    }
+    function specifyClock(days) {
+      const now = new Date();
+      const next = new Date(now.getTime() + 30 * 60_000);
+      const previous = /^(\d{4}-\d\d-\d\d) ([0-2]\d:[0-5]\d)$/.exec(quickClock.value.trim());
+      const date = days == null ? previous?.[1] ?? localDay(next) : dayFrom(now, days);
+      const time = previous?.[2] ?? (days === 1 ? "09:00" : date < localDay(next) ? "23:59" : localClock(next));
+      alertMode = "at";
+      quickClock.value = date + " " + time;
+      refreshQuick();
+      quickClock.focus();
+      quickClock.setSelectionRange(11, 16);
+    }
+    function reminderTime(now) {
+      if (alertMode === "off") return null;
+      if (alertMode === "ten" || alertMode === "hour") return new Date(now.getTime() + (alertMode === "ten" ? 10 : 60) * 60_000);
+      const value = alertMode === "morning" ? dayFrom(now, 1) + " 09:00" : quickClock.value.trim();
+      if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(value)) return;
+      const at = new Date(value.replace(" ", "T") + ":00");
+      if (localDay(at) + " " + localClock(at) !== value) return;
+      // During a fall-back two different instants can share the same wall time.
+      const later = new Date(at.getTime() + 86_400_000);
+      const overlap = later.getTimezoneOffset() - at.getTimezoneOffset();
+      const other = new Date(at.getTime() + overlap * 60_000);
+      if (overlap > 0 && localDay(other) + " " + localClock(other) === value) return;
+      return at;
+    }
+    function finishQuick(submit) {
+      if (submit) {
+        if (!quickTitle.value.trim()) {
+          refreshQuick("先输入待办标题");
+          quickTitle.focus();
+          return;
+        }
+        const now = new Date();
+        const at = reminderTime(now);
+        if (at === undefined || (at && at <= now)) {
+          refreshQuick(at ? "请选择未来的提醒时间" : "请检查日期和时间");
+          quickClock.focus();
+          return;
+        }
+        addTask(quickTitle.value, { priority, reminderAt: at?.toISOString() ?? null });
+      }
+      quickTitle.value = quickClock.value = "";
+      priority = "none";
+      alertMode = "off";
+      toggleQuick(false);
+      setExpanded(true);
+      select("#quickAdd").focus({ preventScroll: true });
+    }
+    select("#quickAdd").onclick = () => toggleQuick(true);
+    select("#quickCancel").onclick = () => finishQuick(false);
+    quickSubmit.onclick = () => finishQuick(true);
+    quickTitle.oninput = quickClock.oninput = () => refreshQuick();
+    select("#customClock").onclick = () => specifyClock();
+    for (const button of quick.querySelectorAll("[data-day]")) button.onclick = () => specifyClock(Number(button.dataset.day));
+    for (const button of quick.querySelectorAll("[data-priority], [data-alert]")) {
+      button.onmousedown = event => event.preventDefault();
+      button.onclick = () => {
+        if (button.dataset.priority) priority = button.dataset.priority;
+        else alertMode = button.dataset.alert;
+        refreshQuick();
+        if (!quick.contains(document.activeElement)) quickTitle.focus();
+      };
+    }
+    quick.onkeydown = event => {
+      event.stopPropagation();
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return;
+      if ((event.key === "Enter" && event.target.tagName === "INPUT") || event.key === "Escape") {
+        event.preventDefault();
+        finishQuick(event.key === "Enter");
+      }
+    };
+    function taskCaption(task) {
+      const parts = [Object.hasOwn(priorityLabels, task.priority) ? priorityLabels[task.priority] : ""];
+      const at = task.reminderAt && new Date(task.reminderAt);
+      if (at && Number.isFinite(at.getTime())) {
+        const date = localDay(at) === localDay(new Date()) ? "" : localDay(at).slice(5) + " ";
+        parts.push("提醒 " + date + localClock(at));
+      }
+      return parts.filter(Boolean).join(" · ");
+    }
+    select("#open").onclick = openPanel;
+    select("#minimize").onclick = () => {
+      main.hidden = true;
+      fold();
+      handle.focus();
+    };
+    document.addEventListener("pointerdown", event => { if (!dock.contains(event.target)) fold(); });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && expanded) { fold(); handle.focus(); }
+      else if (event.key === "Escape" && main.hidden) openPanel();
+      else if (event.key === "/" && event.target.tagName !== "INPUT" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        event.preventDefault();
+        openPanel();
+      }
+    });
+
+    function feedback(text, previous = null) {
+      clearTimeout(feedbackTimer);
+      undo = previous;
+      select("#feedback span").textContent = text;
+      select("#undo").hidden = !undo;
+      if (text) feedbackTimer = setTimeout(() => feedback(""), 6500);
+    }
+    function commit(next, message) {
+      feedback(message, tasks);
+      tasks = next;
+      save();
+      render();
+    }
+    select("#undo").onclick = () => {
+      if (!undo) return;
+      tasks = undo;
+      feedback("已撤销");
+      view = "all";
+      save();
+      render();
+    };
+    function edit(task, button) {
+      const field = document.createElement("input");
+      field.setAttribute("aria-label", "编辑任务名称");
+      field.value = task.title;
+      field.maxLength = 500;
+      let cancelled = false;
+      field.onkeydown = event => {
+        if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+        cancelled = event.key === "Escape";
+        field.blur();
+      };
+      field.onblur = () => {
+        const title = field.value.trim();
+        if (cancelled || !title || title === task.title) field.replaceWith(button);
+        else commit(tasks.map(item => item === task ? { ...task, title } : item), "已更新名称");
+      };
+      button.replaceWith(field);
+      field.focus();
+      field.select();
+    }
+    function makeRow(task, compact) {
+      const row = document.createElement("div");
+      row.className = task.done ? "line done" : "line";
+      const add = (name, kind, action) => {
+        const button = document.createElement("button");
+        button.className = kind ? "icon" : "label";
+        button.type = "button";
+        button.setAttribute("aria-label", name);
+        button.title = name;
+        button.onclick = () => action(button);
+        row.append(button);
+        if (kind) icon(button, kind, compact || dark ? "#a5adb9" : "#626974");
+        else {
+          button.textContent = task.title;
+          const caption = taskCaption(task);
+          if (caption) {
+            const meta = document.createElement("small");
+            meta.textContent = caption;
+            button.append(meta);
+            button.setAttribute("aria-label", name + "，" + caption);
+          }
+        }
+        return button;
+      };
+      add(`${task.done ? "重新打开" : "完成"}：${task.title}`, task.done ? "check" : "circle", () => {
+        commit(tasks.map(item => item === task ? { ...task, done: !task.done } : item), task.done ? "已重新打开" : "已完成一项");
+      });
+      add(`编辑：${task.title}`, null, button => {
+        if (compact) {
+          openPanel();
+          view = "all";
+          render();
+          button = list.children[tasks.indexOf(task)].querySelector(".label");
+        }
+        edit(task, button);
+      });
+      if (!compact) add(`删除：${task.title}`, "close", () => commit(tasks.filter(item => item !== task), "已删除一项")).classList.add("remove");
+      return row;
+    }
+    function render() {
+      document.documentElement.classList.toggle("dark", dark);
+      theme.title = dark ? "切换到浅色" : "切换到深色";
+      theme.setAttribute("aria-label", theme.title);
+      const palette = getComputedStyle(document.documentElement);
+      const muted = palette.getPropertyValue("--muted").trim();
+      icon(theme, dark ? "sun" : "moon", muted);
+      icon(select("#minimize"), "minus", muted);
+      icon(select("#submit"), "arrow", palette.getPropertyValue("--paper").trim());
+      const pending = tasks.filter(task => !task.done);
+      const count = pending.length;
+      const completed = tasks.length - count;
+      const progress = gaugeValue(count, completed, tasks.length);
+      select("#stats").textContent = `${count} 件待办　/　已完成 ${completed} 件`;
+      select("#day").setAttribute("aria-label", tasks.length ? `完成进度 ${progress.readout}` : "今天没有任务");
+      gauge.update({ ...progress, dark });
+      handle.setAttribute("aria-label", `${count} 件待办，展开或收起悬浮清单`);
+      capsuleState.readout = count > 99 ? "99+" : String(count).padStart(2, "0");
+      capsule.update(capsuleState);
+      for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      const visibleTasks = tasks.filter(task => view === "all" || task.done === (view === "done"));
+      list.replaceChildren(...visibleTasks.map(task => makeRow(task, false)));
+      select("#empty").hidden = visibleTasks.length !== 0;
+      select("#empty").textContent = view === "done" ? "还没有完成的任务" : completed ? "今天的任务都完成了" : "按 / 快速添加，悬停浮条查看清单";
+      mini.replaceChildren(...pending.slice(0, 5).map(task => makeRow(task, true)));
+      if (!count) {
+        const notice = document.createElement("p");
+        notice.textContent = completed ? "今天的任务都完成了" : "今天暂无待办";
+        mini.append(notice);
+      }
+      place();
+    }
+    document.querySelectorAll("[data-view]").forEach(button => {
+      button.onclick = () => { view = button.dataset.view; render(); };
+    });
+    theme.onclick = () => { dark = !dark; save(); render(); };
+    input.oninput = () => { select("#submit").disabled = !input.value.trim(); };
+    function addTask(value, fields = {}) {
+      const title = value.trim();
+      if (!title) return false;
+      if (view === "done") view = "all";
+      commit([{ title, done: false, ...fields }, ...tasks], "已添加待办");
+      return true;
+    }
+    select("form").onsubmit = event => {
+      event.preventDefault();
+      if (!addTask(input.value)) return;
+      input.value = "";
+      select("#submit").disabled = true;
+      input.focus();
+    };
+    render();
+  </script>
+</body>
+</html>

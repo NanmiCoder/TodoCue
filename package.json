@@ -29,6 +29,7 @@
     "check": "npm run build && npm test && npm run test:release && npm run test:smoke && npm run release:check",
     "check:macos": "npm run check && swift test --package-path apps/macos",
     "desktop:dev": "node scripts/dev-desktop.mjs",
+    "dinggao:build": "node scripts/build-dinggao.mjs",
     "desktop:build": "npm run build && npm run build --workspace @todocue/desktop",
     "desktop:native": "npm run tauri --workspace @todocue/desktop -- dev",
     "desktop:check": "npm run desktop:build && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
