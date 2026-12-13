@@ -297,8 +297,8 @@ describe("scheduler", () => {
   it("a task deleted while an earlier reminder is being delivered is skipped, not a crash", async () => {
     const { engine, clock, notifier, scheduler } = makeEngine();
     const first = engine.createTask({ title: "first", reminderAt: "2026-09-07T09:10" }).task;
-    const second = engine.createTask({ title: "second", reminderAt: "2026-09-07T09:10" }).task;
-    const third = engine.createTask({ title: "third", reminderAt: "2026-09-07T09:10" }).task;
+    const second = engine.createTask({ title: "second", reminderAt: "2026-09-07T09:10:01" }).task;
+    const third = engine.createTask({ title: "third", reminderAt: "2026-09-07T09:10:02" }).task;
     clock.set("2026-09-07T01:10:05.000Z");
     const deliver = notifier.deliver.bind(notifier);
     let deleted = false;

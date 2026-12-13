@@ -14,11 +14,15 @@ export interface NotificationPayload {
   body?: string;
   subtitle?: string;
   taskId?: string;
+  taskVersion?: number;
+  reminderId?: string;
   periodicId?: string;
   occurrenceId?: string;
   round?: number;
   sound?: boolean;
   thread?: string;
+  language?: string;
+  english?: { title?: string; subtitle?: string; body?: string };
 }
 
 export interface NotifierStatus {
@@ -46,7 +50,15 @@ export interface OpenSettingsResult {
   url: string | null;
 }
 
+export interface ToastActionGrant {
+  tickets: Record<"complete" | "snooze10" | "snooze60", string>;
+  revoke(): void;
+}
+
+export type ToastActionIssuer = (payload: NotificationPayload) => ToastActionGrant | undefined;
+
 export interface NotificationSink {
+  bindToastActions?(home: string, issue: ToastActionIssuer): void;
   /** Returns the channel used (e.g. "helper", "osascript"). Throws on failure. */
   deliver(payload: NotificationPayload): Promise<string>;
   status(): Promise<NotifierStatus>;
@@ -116,6 +128,17 @@ export function defaultHelperCandidates(home: string): string[] {
   ];
 }
 
+async function windowsLanguage(home: string | undefined): Promise<string | undefined> {
+  if (!home) return undefined;
+  try {
+    const raw = await fs.promises.readFile(path.join(home, "desktop-preview-settings.json"), "utf8");
+    const language = JSON.parse(raw)?.language;
+    return language === "zh-CN" || language === "en" ? language : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Delivers notifications through the Swift helper app (UNUserNotificationCenter),
  * with an optional osascript fallback so reminders still surface when the helper
@@ -123,8 +146,14 @@ export function defaultHelperCandidates(home: string): string[] {
  */
 export class HelperNotifier implements NotificationSink {
   private readonly opts: HelperNotifierOptions;
+  private issueToastActions?: ToastActionIssuer;
   constructor(opts: HelperNotifierOptions = {}) {
     this.opts = opts;
+  }
+
+  bindToastActions(home: string, issue: ToastActionIssuer): void {
+    this.issueToastActions = home && this.opts.home && path.resolve(home).toLowerCase() === path.resolve(this.opts.home).toLowerCase()
+      ? issue : undefined;
   }
 
   resolveHelper(): string | null {
@@ -144,13 +173,18 @@ export class HelperNotifier implements NotificationSink {
     return null;
   }
 
-  private async runHelper(args: string[], timeoutMs = 15_000): Promise<Record<string, unknown>> {
+  private async runHelper(args: string[], timeoutMs = 15_000, grant?: ToastActionGrant): Promise<Record<string, unknown>> {
     const helper = this.resolveHelper();
     if (!helper) throw new Error("NOTIFIER_UNAVAILABLE: TodoCueNotifier helper not found");
     // The helper is relaunched by the system without arguments when a notification is clicked, so
     // it records the originating data directory at delivery time (macOS userInfo, Windows launch URL).
     const homeArgs = this.opts.home && args[0] === "deliver" ? ["--home", this.opts.home] : process.platform === "win32" && this.opts.home ? ["--home", this.opts.home] : [];
-    const { stdout } = await execFileP(helper, [...(this.opts.helperArgs ?? []), ...args, ...homeArgs], { timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true }).catch((e: unknown) => {
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === "TODOCUE_TOAST_TICKETS") delete env[key];
+    }
+    if (grant) env.TODOCUE_TOAST_TICKETS = JSON.stringify(grant.tickets);
+    const { stdout } = await execFileP(helper, [...(this.opts.helperArgs ?? []), ...args, ...homeArgs], { env, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true }).catch((e: unknown) => {
       const err = e as { stdout?: string; stderr?: string; message: string };
       // The helper prints a JSON line even on failure; surface it.
       const line = (err.stdout ?? "").trim().split("\n").pop();
@@ -168,6 +202,7 @@ export class HelperNotifier implements NotificationSink {
     try {
       return JSON.parse(line) as Record<string, unknown>;
     } catch {
+      if (grant) throw new Error("helper returned invalid output");
       throw new Error(`helper returned invalid output: ${line.slice(0, 200)}`);
     }
   }
@@ -175,18 +210,43 @@ export class HelperNotifier implements NotificationSink {
   async deliver(payload: NotificationPayload): Promise<string> {
     const helper = this.resolveHelper();
     if (helper) {
-      const args = ["deliver", "--id", payload.id, "--title", payload.title];
-      if (payload.body) args.push("--body", payload.body);
-      if (payload.subtitle) args.push("--subtitle", payload.subtitle);
+      const windows = process.platform === "win32";
+      const language = windows ? payload.language?.trim() || await windowsLanguage(this.opts.home ?? process.env.TODOCUE_HOME) : undefined;
+      const primary = language?.split(/[-_]/)[0]?.toLowerCase();
+      const args = ["deliver", "--id", payload.id];
+      for (const field of ["title", "body", "subtitle"] as const) {
+        const english = windows ? payload.english?.[field] : undefined;
+        const value = primary === "en" ? english ?? payload[field] : payload[field];
+        if (value || field === "title") args.push(`--${field}`, value ?? "");
+        if (primary !== "en" && primary !== "zh" && english !== undefined) args.push(`--${field}-en`, english);
+      }
       if (payload.taskId) args.push("--task-id", payload.taskId);
       if (payload.periodicId) args.push("--periodic-id", payload.periodicId);
       if (payload.occurrenceId) args.push("--occurrence-id", payload.occurrenceId);
       if (payload.round !== undefined) args.push("--round", String(payload.round));
       if (payload.thread) args.push("--thread", payload.thread);
+      if (language) args.push("--language", language);
       if (payload.sound !== false) args.push("--sound");
-      const res = await this.runHelper(args);
-      if (res.ok !== true) throw new Error(String(res.error ?? "helper reported failure"));
-      return typeof res.channel === "string" ? res.channel : "helper";
+      let grant: ToastActionGrant | undefined;
+      if (windows && (payload.taskId || payload.periodicId)) {
+        try {
+          grant = this.issueToastActions?.(payload);
+        } catch {
+          this.opts.log?.("Toast actions unavailable; delivering a read-only notification");
+        }
+      }
+      try {
+        const res = await this.runHelper(args, 15_000, grant);
+        if (res.ok !== true) throw new Error(String(res.error ?? "helper reported failure"));
+        if (grant && res.channel !== "windows-toast") return "helper";
+        if (res.actions === true) grant = undefined;
+        return typeof res.channel === "string" ? res.channel : "helper";
+      } catch (error) {
+        if (!grant) throw error;
+        throw new Error((error as Error).message.replace(/[0-9a-f]{64}/gi, "[redacted]"));
+      } finally {
+        grant?.revoke();
+      }
     }
     if (this.opts.allowOsascriptFallback ?? process.platform === "darwin") {
       const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -252,7 +312,7 @@ function statusFields(res: Record<string, unknown>): Pick<NotifierStatus, "autho
   const alertStyle = typeof res.alertStyle === "string" ? res.alertStyle : null;
   return {
     authorization: normalizeAuth(res.authorization),
-    detail: alertStyle ? `alert style: ${alertStyle}` : null,
+    detail: typeof res.detail === "string" ? res.detail : alertStyle ? `alert style: ${alertStyle}` : null,
     alertStyle,
     ...(typeof res.visible === "boolean" ? { visible: res.visible } : {}),
     ...(typeof res.registered === "boolean" ? { registered: res.registered } : {}),

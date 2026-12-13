@@ -6,3 +6,7 @@ export const API_PREFIX = "/v1";
 export * from "./attachments.js";
 export * from "./periodic.js";
 export * from "./export.js";
+export * from "./planner.js";
+export * from "./workflow.js";
+export * from "./inbox.js";
+export * from "./checklists.js";

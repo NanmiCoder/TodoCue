@@ -18,6 +18,19 @@ export class AttachmentStore {
     return (this.db.prepare(`SELECT ${columns} FROM attachments WHERE task_id = ? ORDER BY rowid`).all(taskId) as AttachmentRow[]).map(metadata);
   }
 
+  listMany(taskIds: string[]): Map<string, Attachment[]> {
+    const result = new Map<string, Attachment[]>();
+    if (!taskIds.length) return result;
+    const rows = this.db.prepare(`SELECT ${columns} FROM attachments
+      WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`).iterate(JSON.stringify(taskIds)) as Iterable<AttachmentRow>;
+    for (const row of rows) {
+      const items = result.get(row.task_id) ?? [];
+      items.push(metadata(row));
+      result.set(row.task_id, items);
+    }
+    return result;
+  }
+
   get(taskId: string, id: string): { attachment: Attachment; data: Buffer } {
     const row = this.db.prepare(`SELECT ${columns}, content FROM attachments WHERE task_id = ? AND id = ?`).get(taskId, id) as
       (AttachmentRow & { content: Buffer }) | undefined;

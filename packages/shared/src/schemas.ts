@@ -360,6 +360,7 @@ export const EventType = z.enum([
   "series.created",
   "series.updated",
   "reminder.updated",
+  "focus.updated",
   "day.changed",
   "runtime.started",
 ]);

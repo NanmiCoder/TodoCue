@@ -6,3 +6,6 @@ export * from "./scheduler.js";
 export * from "./time.js";
 export * from "./rows.js";
 export * from "./periodic.js";
+export * from "./focus.js";
+export * from "./reminderPolicy.js";
+export * from "./protection.js";

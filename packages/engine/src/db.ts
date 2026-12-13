@@ -158,6 +158,34 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    name: "task_trash",
+    up(db) {
+      db.exec(`
+        CREATE TABLE trash_tasks AS SELECT *, '' AS deleted_at FROM tasks WHERE 0;
+        CREATE UNIQUE INDEX trash_tasks_id ON trash_tasks(id);
+        CREATE INDEX trash_tasks_date ON trash_tasks(deleted_at);
+        CREATE TABLE trash_reminders AS SELECT * FROM reminders WHERE 0;
+        CREATE UNIQUE INDEX trash_reminders_id ON trash_reminders(id);
+        CREATE INDEX trash_reminders_task ON trash_reminders(task_id);
+        CREATE TABLE trash_attachments AS SELECT * FROM attachments WHERE 0;
+        CREATE UNIQUE INDEX trash_attachments_id ON trash_attachments(id);
+        CREATE INDEX trash_attachments_task ON trash_attachments(task_id);
+        CREATE TABLE IF NOT EXISTS task_workflows (
+          task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          context TEXT NOT NULL,
+          wait_data TEXT
+        );
+        CREATE TABLE trash_workflows (
+          task_id TEXT PRIMARY KEY REFERENCES trash_tasks(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          context TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = migrations[migrations.length - 1]!.version;
@@ -178,6 +206,12 @@ export interface OpenedDatabase {
   backupPath: string | null;
 }
 
+export function ensureBackupDirectory(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stats = fs.lstatSync(dir);
+  if (!stats.isDirectory() || stats.isSymbolicLink()) throw new Error("Unsafe backup directory");
+}
+
 export function openDatabase(opts: OpenOptions): OpenedDatabase {
   const isMemory = opts.path === ":memory:";
   if (!isMemory) fs.mkdirSync(path.dirname(opts.path), { recursive: true });
@@ -194,6 +228,10 @@ export function openDatabase(opts: OpenOptions): OpenedDatabase {
   )`);
   const rows = db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[];
   const applied = new Set(rows.map((r) => r.version));
+  if (rows.some(({ version }) => version > CURRENT_SCHEMA_VERSION)) {
+    db.close();
+    throw new Error("This database requires a newer version of TodoCue");
+  }
   const pending = migrations.filter((m) => !applied.has(m.version));
 
   let backupPath: string | null = null;
@@ -202,10 +240,11 @@ export function openDatabase(opts: OpenOptions): OpenedDatabase {
     if (!isMemory && applied.size > 0) {
       // Existing database is about to change shape: take a consistent backup first.
       const dir = opts.backupDir ?? path.join(path.dirname(opts.path), "backups");
-      fs.mkdirSync(dir, { recursive: true });
+      ensureBackupDirectory(dir);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       backupPath = path.join(dir, `${path.basename(opts.path, ".sqlite")}-${stamp}-pre-v${pending[0]!.version}.sqlite`);
-      db.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
+      db.prepare("VACUUM INTO ?").run(backupPath);
+      fs.chmodSync(backupPath, 0o600);
       opts.log?.(`backup written to ${backupPath}`);
     }
     const runAll = db.transaction(() => {
