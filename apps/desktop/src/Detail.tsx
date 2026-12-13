@@ -3,21 +3,27 @@ import { useIsPresent } from "motion/react";
 import type { Reminder, Series, Task } from "@todocue/shared";
 import { client } from "./bridge.js";
 import { Icon, type IconName } from "./icons.js";
-import { dayLabel, rescheduleUndo, ruleLabel, taskOverdue } from "./dates.js";
+import { dayLabel, rescheduleUndo, ruleLabel, shiftDate, taskOverdue } from "./dates.js";
+import { RescheduleDialog } from "./RescheduleDialog.js";
+import { SnoozeDialog } from "./SnoozeDialog.js";
+import { currentReminder, snoozeLabel } from "./snooze.js";
 import { describeError, isVersionConflict } from "./errors.js";
 import type { NotifyInput } from "./toast.js";
 import { taskCommands } from "./taskCommands.js";
-import { estimateLabel, timeLabel } from "./metadata.js";
+import { estimateLabel, priorityLabel, timeLabel } from "./metadata.js";
 import { AttachmentGallery, AttachmentPreview, type FilePreview } from "./Attachments.js";
 
 export function Detail({
   task,
   language,
+  windows = false,
   today,
   online,
   busy,
   eventRevision,
   onEdit,
+  onTools,
+  onFocus,
   onComplete,
   onUpdated,
   onDeleted,
@@ -28,11 +34,14 @@ export function Detail({
 }: {
   task: Task;
   language: string;
+  windows?: boolean;
   today: string;
   online: boolean;
   busy: boolean;
   eventRevision: number;
   onEdit: (task: Task) => void;
+  onTools?: (task: Task) => void;
+  onFocus?: (task: Task) => void;
   onComplete: (task: Task) => Promise<boolean>;
   onUpdated: (task: Task) => void;
   onDeleted: () => void;
@@ -56,8 +65,11 @@ export function Detail({
   const text = (chinese: string, english: string) => (zh ? chinese : english);
   const [working, setWorking] = useState(false);
   const [confirm, setConfirm] = useState<"stop" | null>(null);
+  const [rescheduling, setRescheduling] = useState<Task | null>(null);
+  const [snoozing, setSnoozing] = useState<Task | null>(null);
   const [series, setSeries] = useState<Series | null>(null);
-  const [reminder, setReminder] = useState<Reminder | null>(null);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const reminder = currentReminder(task, reminders);
   const [viewing, setViewing] = useState<FilePreview | null>(null);
   const disabled = !online || busy || working;
   const overdue = taskOverdue(task, today);
@@ -65,12 +77,17 @@ export function Detail({
     value ? timeLabel(value, task.timezone, language, today) : null;
   useEffect(() => {
     let cancelled = false;
-    void client
-      .listReminders({ taskId: task.id })
-      .then(({ reminders }) => {
-        if (!cancelled) setReminder(reminders[0] ?? null);
-      })
-      .catch(() => {});
+    if (task.reminderAt)
+      void client
+        .listReminders({
+          taskId: task.id,
+          status: task.status === "todo" ? ["pending", "submitted", "failed", "missed"] : undefined,
+        })
+        .then(({ reminders }) => {
+          if (!cancelled) setReminders(reminders);
+        })
+        .catch(() => { if (!cancelled) setReminders([]); });
+    else setReminders([]);
     if (task.seriesId)
       void client
         .getSeries(task.seriesId)
@@ -81,7 +98,7 @@ export function Detail({
     return () => {
       cancelled = true;
     };
-  }, [task.id, task.seriesId, eventRevision, online]);
+  }, [task.id, task.seriesId, task.reminderAt, task.status, task.version, eventRevision, online]);
   async function act(
     action: () => Promise<{ task?: Task } | unknown>,
     close = false,
@@ -155,20 +172,33 @@ export function Detail({
             {task.completedAt && ` · ${instant(task.completedAt)}`}
             {task.priority !== "none" && (
               <span className={`priority-${task.priority}`}>
-                <Icon name="priority" size={12} /> {text("优先级", "Priority")}{" "}
-                {text(
-                  { high: "高", medium: "中", low: "低", none: "无" }[
-                    task.priority
-                  ],
-                  task.priority,
-                )}
+                <Icon name="priority" size={12} /> {priorityLabel(task.priority, language)}
               </span>
             )}
           </span>
           <h1>{task.title}</h1>
           {task.notes && <p>{task.notes}</p>}
         </div>
-        <div className="surface-card">
+        {(task.status === "todo" || onTools) && (
+          <div className="detail-shortcuts">
+            {task.status === "todo" && (
+              <button className="pill secondary" disabled={disabled} onClick={() => setRescheduling(task)}>
+                <Icon name="calendar" size={14} />{text("改期", "Reschedule")}
+              </button>
+            )}
+            {onTools && (
+              <button className="pill secondary" disabled={disabled} onClick={() => onTools(task)}>
+                <Icon name="settings" size={14} />{text("任务工具", "Task tools")}
+              </button>
+            )}
+            {onFocus && task.status === "todo" && (
+              <button className="pill secondary" disabled={disabled} onClick={() => onFocus(task)}>
+                <Icon name="clock" size={14} />{text("专注", "Focus")}
+              </button>
+            )}
+          </div>
+        )}
+        <div className="surface-card detail-files">
           <h3>
             <Icon name="paperclip" />
             {text("附件", "Attachments")}
@@ -178,11 +208,11 @@ export function Detail({
               onClick={() => onEdit(task)}
               disabled={disabled}
             >
-              {text("添加 / 管理", "Add / Manage")}
+              {windows && !task.attachments.length ? text("添加附件", "Add file") : text("添加 / 管理", "Add / Manage")}
             </button>
           </h3>
           {task.attachments.length === 0 ? (
-            <p className="muted">
+            !windows && <p className="muted">
               {text(
                 "把图片、文档和灵感放在一起。",
                 "Keep files, images and ideas together.",
@@ -200,7 +230,7 @@ export function Detail({
           {fields
             .filter((field) => field.value)
             .map((field) => (
-              <div className="detail-field" data-selectable key={field.label}>
+              <div className="detail-field" data-field={field.icon} data-selectable key={field.label}>
                 <Icon name={field.icon} size={14} />
                 <span>{field.label}</span>
                 <span>{field.value}</span>
@@ -240,17 +270,14 @@ export function Detail({
         {reminder && (
           <p className="reminder-status muted">
             <Icon name="bell" size={12} />
-            {text(
-              {
-                pending: "提醒待发送",
-                submitted: "提醒已提交系统",
-                failed: "提醒发送失败",
-                missed: "错过的提醒已合并提示",
-                cancelled: "提醒已取消",
-              }[reminder.status],
-              reminder.status,
-            )}
-            {reminder.status === "pending" && ` · ${instant(reminder.fireAt)}`}
+            {{
+              pending: reminder.channel === "snoozed" ? text("提醒已延后", "Reminder snoozed") : text("提醒待发送", "Reminder pending"),
+              submitted: text("提醒已提交系统", "Reminder sent to system"),
+              failed: text("提醒发送失败", "Reminder failed"),
+              missed: text("错过的提醒已合并提示", "Missed reminder summarized"),
+              cancelled: text("提醒已取消", "Reminder cancelled"),
+            }[reminder.status]}
+            {reminder.status === "pending" && ` · ${snoozeLabel(reminder.fireAt, task.timezone)}`}
             {reminder.lastError && ` · ${reminder.lastError}`}
           </p>
         )}
@@ -266,37 +293,11 @@ export function Detail({
             {text("编辑", "Edit")}
           </button>
           {task.status === "todo" && (
-            <details className="action-menu">
-              <summary className="pill secondary">
-                <Icon name="bell" />
-                {text("稍后提醒", "Snooze")}
-                <Icon
-                  name="chevron"
-                  size={9}
-                  style={{ transform: "rotate(90deg)" }}
-                />
-              </summary>
-              <div className="frost">
-                {[10, 30, 60].map((minutes) => (
-                  <button
-                    disabled={disabled}
-                    key={minutes}
-                    onClick={() =>
-                      void act(
-                        () => taskCommands.snooze(task, minutes),
-                        false,
-                        () =>
-                          onNotify({
-                            message: text(`将在 ${minutes} 分钟后提醒`, `Reminding you in ${minutes} minutes`),
-                          }),
-                      )
-                    }
-                  >
-                    {minutes} {text("分钟后", "minutes")}
-                  </button>
-                ))}
-              </div>
-            </details>
+            <button type="button" className="pill secondary detail-snooze" aria-haspopup="dialog" disabled={disabled}
+              onClick={() => setSnoozing(task)}>
+              <Icon name="bell" />
+              {text("稍后提醒…", "Snooze…")}
+            </button>
           )}
           <details className="action-menu detail-more">
             <summary aria-label={text("更多任务操作", "More task actions")}>
@@ -307,17 +308,10 @@ export function Detail({
                 <>
                   <button
                     disabled={disabled}
-                    onClick={() =>
-                      void act(
-                        () => taskCommands.tomorrow(task, today),
-                        false,
-                        (result: { task: Task }) =>
-                          onNotify({
-                            message: text("已改期到明天", "Moved to tomorrow"),
-                            undo: rescheduleUndo(task, result.task),
-                          }),
-                      )
-                    }
+                    onClick={event => {
+                      event.currentTarget.closest("details")?.removeAttribute("open");
+                      setRescheduling(task);
+                    }}
                   >
                     {text("改期到明天", "Move to tomorrow")}
                   </button>
@@ -381,6 +375,35 @@ export function Detail({
           )}
         </button>
       </footer>
+      {snoozing && snoozing.id === task.id && task.status === "todo" && (
+        <SnoozeDialog title={snoozing.title} timezone={snoozing.timezone} language={language}
+          disabled={disabled} onCancel={() => setSnoozing(null)}
+          onConfirm={until => {
+            setSnoozing(null);
+            void act(
+              () => taskCommands.snooze(snoozing, until),
+              false,
+              ({ task: updated }: { task: Task }) => onNotify({
+                message: `${text("提醒已延后至", "Snoozed until")} ${snoozeLabel(updated.reminderAt!, updated.timezone)}`,
+              }),
+            );
+          }} />
+      )}
+      {rescheduling && (
+        <RescheduleDialog tasks={[rescheduling]} date={shiftDate(today, 1)} language={language}
+          disabled={disabled} onCancel={() => setRescheduling(null)}
+          onConfirm={(date, mode) => {
+            setRescheduling(null);
+            return act(
+              () => taskCommands.reschedule(rescheduling, date, mode),
+              false,
+              (result: { task: Task }) => onNotify({
+                message: `${text("已改期至", "Moved to")} ${dayLabel(date, language, today)}`,
+                undo: rescheduleUndo(rescheduling, result.task),
+              }),
+            );
+          }} />
+      )}
       {confirm && (
         <div className="confirmation frost" role="alertdialog">
           <h3>{text("停止这个重复系列？", "Stop this series?")}</h3>

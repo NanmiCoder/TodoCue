@@ -1,5 +1,5 @@
 import { useReducedMotion } from "./useReducedMotion.js";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AnimatePresence,
   motion,
@@ -34,8 +34,12 @@ import { returnFocusTarget } from "./menuModel.js";
 import { useToasts } from "./useToasts.js";
 import { EmptyState, emptyCopy, NotFoundPage, NotificationStrip, OfflineBanner } from "./states.js";
 import { useNotificationHealth } from "./useNotificationHealth.js";
-import { SettingsPage } from "./SettingsPage.js";
+import { isTool, PageBoundary, Toolbox, toolLabel } from "./Toolbox.js";
+import { panelVisibility, watchPanelBlur, type PanelRoute as Route } from "./panelVisibility.js";
+import { isSmartCapture } from "./captureParser.js";
+import { RescheduleDialog } from "./RescheduleDialog.js";
 import { Gauge, Mark, Numeral, TaskRow } from "./components.js";
+import { TaskWindow } from "./TaskWindow.js";
 import { Composer } from "./Composer.js";
 import { menuTriggers, useContextMenu, type MenuAnchor } from "./ContextMenu.js";
 import { deleteConfirmText, delegateCommands, taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
@@ -43,18 +47,13 @@ import { taskCommands } from "./taskCommands.js";
 import { Detail } from "./Detail.js";
 import { afterSave, composerDraft, newDraft, type TaskDraft } from "./drafts.js";
 import { Icon } from "./icons.js";
+import { EdgePreviewButton } from "./EdgePreviewButton.js";
+import { defaultQuickOptions, quickPlan, WindowsHomeHeader, WindowsEmpty, WindowsQuickOptions } from "./WindowsHome.js";
 import { TaskMetadata } from "./metadata.js";
-import {
-  CalendarPage,
-  CompletedPage,
-  PeriodicPage,
-  PeriodicForm,
-  type CalendarState,
-  newPeriodicDraft,
-  type PeriodicDraft,
-} from "./pages.js";
+import type { CalendarState } from "./pages.js";
+import { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
 import { projectGroups, useTaskDrag } from "./drag.js";
-import { dayLabel, planDate, reschedule, rescheduleUndo, shiftDate } from "./dates.js";
+import { dayLabel, planDate, rescheduleUndo, shiftDate } from "./dates.js";
 import type { PeriodicReminder } from "@todocue/shared";
 import { motionTokens, spring } from "./tokens.js";
 import { HeaderSwap, TabSwap, VerticalSwap, tabDirection, useReveal, watchReveal } from "./motionKit.js";
@@ -62,8 +61,16 @@ import { useRuntime } from "./useRuntime.js";
 import { ResizeEdge } from "./ResizeEdge.js";
 import { isCompositionKey, QuickAddRequest } from "./quickAdd.js";
 
+const SettingsPage = lazy(() => import("./SettingsPage.js").then(module => ({ default: module.SettingsPage })));
+const CalendarPage = lazy(() => import("./pages.js").then(module => ({ default: module.CalendarPage })));
+const CompletedPage = lazy(() => import("./pages.js").then(module => ({ default: module.CompletedPage })));
+const PeriodicPage = lazy(() => import("./pages.js").then(module => ({ default: module.PeriodicPage })));
+const PeriodicForm = lazy(() => import("./pages.js").then(module => ({ default: module.PeriodicForm })));
+
 /** Where the host or the tray asks the panel to go. */
 type TargetKind =
+  | "capture"
+  | "reschedule"
   | "task"
   | "task_edit"
   | "task_delete"
@@ -74,16 +81,6 @@ type TargetKind =
   | "periodic_list"
   | "settings";
 const LOCAL_TARGETS: TargetKind[] = ["new_task", "new_periodic", "periodic_list", "settings"];
-
-type Route =
-  | "list"
-  | "form"
-  | "settings"
-  | "detail"
-  | "calendar"
-  | "completed"
-  | "periodic"
-  | "periodicForm";
 
 export function Panel() {
   const {
@@ -134,6 +131,13 @@ export function Panel() {
   const [quickFocused, setQuickFocused] = useState(false);
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [quick, setQuick] = useState("");
+  const [quickOptions, setQuickOptions] = useState(defaultQuickOptions);
+  function clearQuick() {
+    setQuick("");
+    setQuickOptions(defaultQuickOptions);
+  }
+  const [captureSeed, setCaptureSeed] = useState({ text: "", quick: false });
+  const [pendingReschedule, setPendingReschedule] = useState<{ task: Task; date: string; locked?: boolean } | null>(null);
   const [selected, setSelected] = useState<Task | undefined>();
   const [draft, setDraft] = useState<TaskDraft>(() => newDraft());
   const [finishing, setFinishing] = useState<Set<string>>(new Set());
@@ -213,6 +217,11 @@ export function Panel() {
       !connection.online || saving || !!search.trim() || route !== "list",
     onError: setError,
     commit: async (id, input) => {
+      if (input.view === "upcoming" && input.sourceGroup !== input.targetGroup) {
+        const task = liveBoard?.all.find(item => item.id === id);
+        if (task) setPendingReschedule({ task, date: input.targetGroup, locked: true });
+        return;
+      }
       setMoving(true);
       try {
         const result = await client.moveTask(id, input, {
@@ -243,6 +252,23 @@ export function Panel() {
     input: import("@todocue/shared").MoveTaskInput;
     title: string;
   } | null>(null);
+  const { autoHide, releasable } = panelVisibility({
+    route,
+    view,
+    pinned: panelPinned,
+    busy: !!(saving || moving || retrying || pendingTarget || taskDrag.drag || finishing.size),
+    hasInput: !!(search || quick || quickDate || drafts.current.size || periodicDrafts.current.size),
+    hasOverlay: !!(pendingMove || pendingReschedule || pendingDelete || conflict || menuOpen || contextMenu.isOpen || toast),
+  });
+  useEffect(() => {
+    if (native && platform === "windows") void invoke("panel_idle", { releasable }).catch(() => {});
+  }, [releasable]);
+  useLayoutEffect(() => {
+    if (!native || platform !== "windows" || !autoHide) return;
+    return watchPanelBlur(window, () => document.hasFocus(), () => {
+      void hidePanel("blur").catch(error => setError(String(error)));
+    });
+  }, [autoHide]);
   function announceMove(
     input: import("@todocue/shared").MoveTaskInput,
     token?: string | null,
@@ -304,7 +330,16 @@ export function Panel() {
     if (!pendingTarget || (!connection.online && !LOCAL_TARGETS.includes(pendingTarget.kind))) return;
     let stopped = false;
     void (async () => {
-      if (pendingTarget.kind === "new_task") {
+      if (pendingTarget.kind === "capture") {
+        if (route === "capture") {
+          window.dispatchEvent(new CustomEvent("todocue:capture", { detail: pendingTarget.id ?? "" }));
+        } else {
+          beginCapture(pendingTarget.id ?? "");
+        }
+      } else if (pendingTarget.kind === "reschedule" && pendingTarget.id) {
+        const { task } = await client.getTask(pendingTarget.id);
+        if (!stopped) setPendingReschedule({ task, date: shiftDate(planToday, 1) });
+      } else if (pendingTarget.kind === "new_task") {
         edit(undefined, undefined, false, false);
       } else if (pendingTarget.kind === "new_periodic") {
         editPeriodic();
@@ -358,6 +393,7 @@ export function Panel() {
   // `run()` used to be undone against that render's `saving`, which was still true).
   const shortcutState = useRef<Omit<ShortcutState, "toast">>(null!);
   shortcutState.current = {
+    commandKey: settings.commandKey,
     route,
     menuOpen,
     pendingDelete: !!pendingDelete,
@@ -370,6 +406,7 @@ export function Panel() {
   performShortcut.current = perform;
   function perform(intent: ShortcutIntent) {
     switch (intent.kind) {
+      case "tools": navigate("tools"); break;
       case "closeMenu": setMenuOpen(false); break;
       case "cancelDelete": closeDelete(); break;
       case "cancelMove": setPendingMove(null); break;
@@ -396,7 +433,7 @@ export function Panel() {
       (intent) => performShortcut.current(intent),
     );
     const handler = (event: KeyboardEvent) => {
-      if (isCompositionKey(event)) return;
+      if (isCompositionKey(event) || document.querySelector("dialog[open]")) return;
       handle(event);
     };
     window.addEventListener("keydown", handler);
@@ -448,6 +485,14 @@ export function Panel() {
     navigate("detail");
     setSelected(task);
   }
+  function beginCapture(text: string, fromQuick = false) {
+    setCaptureSeed({ text, quick: fromQuick });
+    navigate("capture");
+  }
+  function startFocus(task: Task) {
+    navigate("focus");
+    setSelected(task);
+  }
   useEffect(() => {
     if (!selected || route === "form" || !connection.online) return;
     let stopped = false;
@@ -486,9 +531,11 @@ export function Panel() {
     setFormSession(crypto.randomUUID());
     setSelected(task);
     const date = (route === "calendar" ? calendarState.selected : board?.context.today) ?? new Date().toISOString().slice(0, 10);
-    setDraft(task ? drafts.current.get(task.id) ?? newDraft(task, date)
-      : composerDraft(drafts.current.get("new"), date, title, fromQuickAdd, route === "calendar"));
-    if (fromQuickAdd && title?.trim()) { setQuick(""); quickRequest.current.edited(); }
+    const initial = task ? drafts.current.get(task.id) ?? newDraft(task, date)
+      : composerDraft(drafts.current.get("new"), date, title, fromQuickAdd, route === "calendar");
+    setDraft(windowsHome && fromQuickAdd && title?.trim() && !smartQuick
+      ? { ...initial, ...quickPlan(date, quickOptions) } : initial);
+    if (fromQuickAdd && title?.trim()) { clearQuick(); quickRequest.current.edited(); }
     setConflict(false);
     setError(null);
   }
@@ -538,14 +585,7 @@ export function Panel() {
           token: action.token,
           expectedRevision: boardRef.current!.ordering.revision,
         });
-      else
-        await client.updateTask(action.taskId, {
-          expectedVersion: action.expectedVersion,
-          scheduledDate: action.scheduledDate,
-          scheduledAt: action.scheduledAt,
-          ...("dueDate" in action ? { dueDate: action.dueDate, dueAt: action.dueAt } : {}),
-          ...(action.scheduledAt || action.dueAt ? { timezone: action.timezone } : {}),
-        });
+      else await taskCommands.undoReschedule(action);
     });
   }
   const listTasks = (view === "upcoming" ? board?.upcoming : board?.all) ?? [];
@@ -600,6 +640,9 @@ export function Panel() {
   const visibleCount = groups.reduce((n, group) => n + group.tasks.length, 0);
   const completed = board?.today.completed.length ?? 0;
   const next = board?.next.next?.task;
+  const windowsHome = platform === "windows" && route === "list";
+  const smartQuick = windowsHome && !!quick.trim() && isSmartCapture(quick);
+  const showNext = view === "today" && next && (platform !== "windows" || !board?.today.items.some(item => item.task.id === next.id));
   const addDate =
     route === "calendar" ? calendarState.selected : board?.context.today;
   async function complete(task: Task, feedbackDone = false) {
@@ -643,15 +686,7 @@ export function Panel() {
         await taskCommands.snooze(latestTask(task));
         notify({ message: settings.language === "en" ? "Reminding you in 10 minutes" : "将在 10 分钟后提醒" });
       }),
-    tomorrow: (task) =>
-      void run(async () => {
-        const before = latestTask(task);
-        const { task: after } = await taskCommands.tomorrow(before, planToday);
-        notify({
-          message: settings.language === "en" ? "Moved to tomorrow" : "已改期到明天",
-          undo: rescheduleUndo(before, after),
-        });
-      }),
+    tomorrow: (task) => setPendingReschedule({ task: latestTask(task), date: shiftDate(planToday, 1) }),
     edit: (task) => edit(latestTask(task)),
     cancel: (task) => void run(() => taskCommands.cancel(latestTask(task))),
     skip: (task) => void run(() => taskCommands.skip(latestTask(task))),
@@ -719,8 +754,171 @@ export function Panel() {
       } else if (selected?.id === task.id) setSelected(undefined);
     });
   }
+  const quickForm = (
+    <motion.form
+      ref={route === "list" ? quickReveal : undefined}
+      className="tile frost quick-add"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!quick.trim() || saving || !connection.online) return;
+        if (isSmartCapture(quick)) {
+          beginCapture(quick, true);
+          return;
+        }
+        const submitter = (event.nativeEvent as SubmitEvent).submitter;
+        const focusRevision = quickFocusRevision.current;
+        const ownsFocus = document.activeElement === quickInput.current ||
+          document.activeElement === submitter || (!!submitter && document.activeElement === document.body);
+        const payload = windowsHome && addDate
+          ? { title: quick, ...quickPlan(addDate, quickOptions) }
+          : { title: quick, scheduledDate: addDate };
+        const operation = quickRequest.current.begin(payload);
+        if (!operation) return;
+        // Disabling the submit button can move focus to BODY before the response.
+        if (ownsFocus) quickInput.current?.focus();
+        void run(async () => {
+          try {
+            const created = await client.createTask(payload, { idempotencyKey: operation.key });
+            notify({
+              message: settings.language === "en" ? `Added “${created.task.title}”` : `已添加「${created.task.title}」`,
+            });
+            const restoreFocus = ownsFocus && activePage.current.route === route && quickFocusRevision.current === focusRevision && (
+              document.activeElement === quickInput.current || document.activeElement === submitter ||
+              document.activeElement === document.body
+            );
+            if (quickRequest.current.commit(operation)) clearQuick();
+            if (restoreFocus) requestAnimationFrame(() => {
+              if (activePage.current.route === route && quickFocusRevision.current === focusRevision)
+                quickInput.current?.focus();
+            });
+          } finally { quickRequest.current.settle(); }
+        });
+      }}
+    >
+      <div className="quick-row">
+        <motion.button
+          className={`quick-disc ${quickFocused || quick.trim() ? "focused" : ""}`}
+          type={quick.trim() ? "submit" : "button"}
+          onClick={() => {
+            if (!quick.trim()) quickInput.current?.focus();
+          }}
+          disabled={!connection.online || saving}
+          aria-label={quick.trim() ? t("save") : settings.language === "en" ? "Add a task" : "新增待办"}
+          whileTap={reduced ? undefined : { scale: 0.9 }}
+        >
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.span
+              key={quick.trim() ? "send" : "plus"}
+              initial={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
+              animate={{
+                opacity: 1,
+                scale: 1,
+                rotate:
+                  !quick.trim() && quickFocused && !reduced
+                    ? 90
+                    : 0,
+              }}
+              exit={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
+              transition={reduced ? { duration: 0.12 } : motionTokens.snap}
+            >
+              <Icon name={quick.trim() ? "up" : "plus"} size={20} />
+            </motion.span>
+          </AnimatePresence>
+        </motion.button>
+        <input
+          ref={quickInput}
+          value={quick}
+          onFocus={() => setQuickFocused(true)}
+          onBlur={() => setQuickFocused(false)}
+          onInput={() => quickRequest.current.edited()}
+          onPaste={event => {
+            const text = event.clipboardData.getData("text/plain");
+            if (!/[\r\n]/.test(text) || !board) return;
+            event.preventDefault();
+            const input = event.currentTarget;
+            const source = quick.slice(0, input.selectionStart ?? quick.length) + text + quick.slice(input.selectionEnd ?? quick.length);
+            beginCapture(source, true);
+          }}
+          onChange={(event) => {
+            if (!event.target.value.trim()) setQuickOptions(defaultQuickOptions);
+            setQuick(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (
+              isCompositionKey(event.nativeEvent) &&
+              event.key === "Enter"
+            )
+              event.preventDefault();
+          }}
+          placeholder={
+            addDate && addDate !== board?.context.today
+              ? `${settings.language === "en" ? "Add to" : "添加到"} ${dayLabel(addDate!, settings.language)}…`
+              : windowsHome
+                ? settings.language === "en" ? "Add a task, try “Call at 3pm”" : "添加待办，如「明天 9 点开会」"
+              : settings.language === "en"
+                ? "Add to today…"
+                : "添加到今天…"
+          }
+          aria-label={
+            windowsHome ? settings.language === "en" ? "Quick add" : "快速添加待办"
+              : settings.language === "en" ? "Quick add to today" : "快速添加到今天"
+          }
+          disabled={!connection.online}
+        />
+        {(platform === "windows" || !quick.trim()) && (
+          <button
+            className="icon-button"
+            type="button"
+            onClick={() => smartQuick ? beginCapture(quick, true) : edit(undefined, quick, true)}
+            aria-label={t("details")}
+            title={t("details")}
+          >
+            <Icon name="edit" />
+          </button>
+        )}
+      </div>
+      {windowsHome && !!quick.trim() && (
+        <WindowsQuickOptions language={settings.language} smart={smartQuick} options={quickOptions}
+          onChange={options => {
+            quickRequest.current.edited();
+            setQuickOptions(options);
+            quickInput.current?.focus();
+          }} />
+      )}
+      <AnimatePresence>
+        {platform !== "windows" && (quickFocused || quick.trim()) && (
+          <motion.div
+            className="quick-details"
+            initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            transition={reduced ? { duration: 0.12 } : motionTokens.snap}
+          >
+            <span>
+              <Icon name="calendar" size={12} />
+              {addDate
+                ? dayLabel(
+                    addDate,
+                    settings.language,
+                    board?.context.today,
+                  )
+                : t("today")}
+            </span>
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => edit(undefined, quick, true)}
+            >
+              {t("details")}
+            </button>
+            <span>↵</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.form>
+  );
   return (
-    <main className="panel-shell"
+    <main className="panel-shell" data-route={route}
       onPointerDownCapture={(event) => {
         if (native && platform === "windows" &&
           (event.target as Element).closest("input, textarea, button, select, summary, [role=slider], [contenteditable=true]"))
@@ -801,6 +999,17 @@ export function Panel() {
           </button>
         </div>
       )}
+      {pendingReschedule && (
+        <RescheduleDialog tasks={[pendingReschedule.task]} date={pendingReschedule.date} dateLocked={pendingReschedule.locked}
+          language={settings.language} disabled={saving || !connection.online} onCancel={() => setPendingReschedule(null)}
+          onConfirm={async (date, mode) => {
+            const before = pendingReschedule.task;
+            const { task: after } = await taskCommands.reschedule(before, date, mode);
+            notify({ message: settings.language === "en" ? `Moved to ${date}` : `已改期到 ${date}`, undo: rescheduleUndo(before, after) });
+            setPendingReschedule(null);
+            void refresh();
+          }} />
+      )}
       {pendingMove && (
         <div className="confirmation frost" role="alertdialog">
           <h3>
@@ -860,6 +1069,12 @@ export function Panel() {
             aria-hidden="true"
           />
           {route === "list" && (
+            <button className="icon-button" onClick={() => navigate("tools")}
+              aria-label={toolLabel("tools", settings.language)} title={`${toolLabel("tools", settings.language)} (${chord(settings.commandKey.toUpperCase())})`}>
+              <Icon name="tools" />
+            </button>
+          )}
+          {route === "list" && (
             <button
               className="icon-button"
               onClick={() => {
@@ -880,7 +1095,10 @@ export function Panel() {
             aria-label={settings.language === "en" ? "Pin panel" : "固定面板"}
             aria-pressed={panelPinned}
             title={
-              panelPinned
+              platform === "windows" ? panelPinned
+                ? settings.language === "en" ? "Unpin to hide when switching apps" : "取消固定，切换应用时自动收起"
+                : settings.language === "en" ? "Pin to keep the panel visible when switching apps" : "固定面板，切换应用时保持显示"
+              : panelPinned
                 ? settings.language === "en" ? "Unpin (allow Esc to hide)" : "取消固定（允许 Esc 收起）"
                 : settings.language === "en" ? "Pin the panel so Esc doesn’t hide it" : "固定面板，防止 Esc 误收起"
             }
@@ -902,7 +1120,9 @@ export function Panel() {
             className="icon-button"
             onClick={() => void hidePanel()}
             aria-label={t("hide")}
-            title={settings.language === "en" ? "Hide the panel; tasks and reminders keep running" : "收起面板，任务与提醒继续运行"}
+            title={platform === "windows"
+              ? settings.language === "en" ? "Hide to the system tray · Reminders stay on" : "收起到系统托盘 · 提醒继续运行"
+              : settings.language === "en" ? "Hide the panel; tasks and reminders keep running" : "收起面板，任务与提醒继续运行"}
           >
             <Icon name="close" />
           </button>
@@ -910,74 +1130,81 @@ export function Panel() {
         <AnimatePresence initial={false} mode="popLayout">
         {route === "list" ? (
           <HeaderSwap key="list" reduced={!!reduced}>
-            <nav className="tabs" aria-label="任务视图切换">
-              <div className="tab-dots">
-                {(["today", "upcoming", "all"] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setView(tab)}
-                    aria-label={t(tab)}
-                    aria-current={view === tab ? "page" : undefined}
-                  >
-                    <span className="dot-ring" />
-                    {view === tab && (
-                      <motion.span
-                        className="dot-active"
-                        layoutId={reduced ? undefined : "selected-view"}
-                        transition={motionTokens.snap}
-                      />
-                    )}
-                    <span className="dot-center" />
-                  </button>
-                ))}
-              </div>
-              <div className="tab-labels">
-                {(["today", "upcoming", "all"] as const).map((tab, i) => (
-                  <span key={tab}>
-                    {i > 0 && <span className="tab-separator">·</span>}
-                    <button
-                      onClick={() => setView(tab)}
-                      className={view === tab ? "selected" : ""}
-                      aria-hidden="true"
-                      tabIndex={-1}
-                    >
-                      {t(tab)}
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </nav>
-            <div className="instrument">
-              <Numeral value={count} />
-              <div className="instrument-caption">
-                <strong>
-                  {settings.language === "en"
-                    ? view === "upcoming"
-                      ? "upcoming"
-                      : "to-dos"
-                    : view === "upcoming"
-                      ? "件即将到来"
-                      : "件待办"}
-                </strong>
-                <time>
-                  {view === "today"
-                    ? `${board ? new Intl.DateTimeFormat(settings.language, { month: "long", day: "numeric", weekday: "short", timeZone: board.context.timezone }).format(new Date(board.context.now)) : "—"} · ${t("completed")} ${completed}`
-                    : settings.language === "en"
-                      ? view === "all"
-                        ? "Organized by project"
-                        : "Ordered by planned date"
-                      : view === "all"
-                        ? "按项目整理"
-                        : "按计划日期排列"}
-                </time>
-              </div>
-            </div>
+            {platform === "windows" ? (
+              <WindowsHomeHeader view={view} label={t} onView={setView} language={settings.language}
+                onCompleted={() => navigate("completed")} context={board?.context} count={count} completed={completed} />
+            ) : (
+              <>
+                <nav className="tabs" aria-label={settings.language === "en" ? "Task views" : "任务视图切换"}>
+                  <div className="tab-dots">
+                    {(["today", "upcoming", "all"] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        onClick={() => setView(tab)}
+                        aria-label={t(tab)}
+                        aria-current={view === tab ? "page" : undefined}
+                      >
+                        <span className="dot-ring" />
+                        {view === tab && (
+                          <motion.span
+                            className="dot-active"
+                            layoutId={reduced ? undefined : "selected-view"}
+                            transition={motionTokens.snap}
+                          />
+                        )}
+                        <span className="dot-center" />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="tab-labels">
+                    {(["today", "upcoming", "all"] as const).map((tab, i) => (
+                      <span key={tab}>
+                        {i > 0 && <span className="tab-separator">·</span>}
+                        <button
+                          onClick={() => setView(tab)}
+                          className={view === tab ? "selected" : ""}
+                          aria-hidden="true"
+                          tabIndex={-1}
+                        >
+                          {t(tab)}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </nav>
+                <div className="instrument">
+                  <Numeral value={count} />
+                  <div className="instrument-caption">
+                    <strong>
+                      {settings.language === "en"
+                        ? view === "upcoming"
+                          ? "upcoming"
+                          : "to-dos"
+                        : view === "upcoming"
+                          ? "件即将到来"
+                          : "件待办"}
+                    </strong>
+                    <time>
+                      {view === "today"
+                        ? `${board ? new Intl.DateTimeFormat(settings.language, { month: "long", day: "numeric", weekday: "short", timeZone: board.context.timezone }).format(new Date(board.context.now)) : "—"} · ${t("completed")} ${completed}`
+                        : settings.language === "en"
+                          ? view === "all"
+                            ? "Organized by project"
+                            : "Ordered by planned date"
+                          : view === "all"
+                            ? "按项目整理"
+                            : "按计划日期排列"}
+                    </time>
+                  </div>
+                </div>
+              </>
+            )}
           </HeaderSwap>
         ) : (
           route !== "detail" && (
             <HeaderSwap key={route} reduced={!!reduced}>
             <h1 className="page-heading">
-              {route === "settings"
+              {isTool(route) ? toolLabel(route, settings.language) : route === "settings"
                 ? settings.language === "en"
                   ? "Preferences"
                   : "偏好设置"
@@ -1120,6 +1347,16 @@ export function Panel() {
             depth={history.current.length}
             reveal={route === "list" ? undefined : pageReveal}
           >
+            <PageBoundary language={settings.language}>
+            <Suspense fallback={<p role="status" className="tool-status">{settings.language === "en" ? "Loading…" : "加载中…"}</p>}>
+            {isTool(route) && (board ? <Toolbox tool={route} board={board} task={selected} language={settings.language}
+              openTask={openTask} startFocus={startFocus} refresh={refresh} initialText={captureSeed.text}
+              onTool={name => name === "capture" ? beginCapture("") : navigate(name)}
+              onDone={() => {
+                if (captureSeed.quick) { clearQuick(); quickRequest.current.edited(); }
+                setCaptureSeed({ text: "", quick: false });
+                back();
+              }} /> : <NotFoundPage language={settings.language} loading onBack={back} />)}
             {(route === "list" || route === "calendar") && (
               <>
                 {route === "calendar" && (
@@ -1145,6 +1382,7 @@ export function Panel() {
                     onError={setError}
                   />
                 )}
+                {windowsHome && quickForm}
                 {route === "list" && (
                   <motion.div layoutScroll className="list-scroll" ref={listScroll}>
                     {moving && (
@@ -1165,7 +1403,13 @@ export function Panel() {
                       )}
                     </AnimatePresence>
                     <AnimatePresence initial={false} mode="popLayout">
-                    {view === "today" && next && (
+                    {showNext && next && (platform === "windows" ? (
+                      <motion.section key="next-row" className="win-next" ref={nextReveal}>
+                        <h3>{t("next")}</h3>
+                        <TaskRow task={next} today={board?.context.today} disabled={!connection.online || saving}
+                          onOpen={openTask} onMenu={openTaskMenu} onComplete={task => complete(task, true)} />
+                      </motion.section>
+                    ) : (
                       <motion.section
                         key="next-card"
                         className="tile frost next-card"
@@ -1242,7 +1486,7 @@ export function Panel() {
                           />
                         </div>
                       </motion.section>
-                    )}
+                    ))}
                     </AnimatePresence>
                     <motion.section
                       layout="position"
@@ -1298,6 +1542,9 @@ export function Panel() {
                             icon="clock"
                             title={settings.language === "en" ? "Tasks show up here once connected" : "连接后，任务会显示在这里"}
                           />
+                        ) : platform === "windows" ? (
+                          <WindowsEmpty view={view} language={settings.language} completed={completed}
+                            searching={view === "all" && !!search.trim()} />
                         ) : (
                           <EmptyState {...emptyCopy(view, !!search.trim(), completed, settings.language)}
                             onAction={view !== "upcoming" && !search.trim() ? () => quickInput.current?.focus() : undefined}
@@ -1357,14 +1604,17 @@ export function Panel() {
                                   )}
                                 </h3>
                               )}
-                              <AnimatePresence initial={false} mode="popLayout">
-                                {group.tasks.map((task) => (
+                              <TaskWindow
+                                tasks={group.tasks}
+                                dragging={!!taskDrag.drag}
+                                renderTask={task => (
                                   <TaskRow
                                     group={group.key}
                                     dragging={
                                       taskDrag.drag?.task.id === task.id
                                     }
                                     showProject={view !== "all"}
+                                    compactToday={windowsHome && view === "today"}
                                     today={board?.context.today}
                                     onDrag={(task, event) =>
                                       taskDrag.begin(task, group.key, event)
@@ -1379,8 +1629,8 @@ export function Panel() {
                                     onOpen={openTask}
                                     onMenu={openTaskMenu}
                                   />
-                                ))}
-                              </AnimatePresence>
+                                )}
+                              />
                               <div
                                 className="group-end"
                                 data-drop-group={group.key}
@@ -1423,20 +1673,20 @@ export function Panel() {
                                 : "查看全部"}
                             </button>
                           </div>
-                          <AnimatePresence initial={false} mode="popLayout">
-                          {completedExpanded &&
-                            board?.today.completed.map((task) => (
+                          <TaskWindow
+                            tasks={completedExpanded ? board?.today.completed ?? [] : []}
+                            renderTask={task => (
                               <TaskRow
                                 key={task.id}
                                 task={task}
-                                today={board.context.today}
+                                today={board?.context.today}
                                 disabled={!connection.online || saving}
                                 onOpen={openTask}
                                 onMenu={openTaskMenu}
                                 onComplete={(task) => complete(task, true)}
                               />
-                            ))}
-                          </AnimatePresence>
+                            )}
+                          />
                         </div>
                       )}
                       </TabSwap>
@@ -1444,141 +1694,19 @@ export function Panel() {
                     </motion.section>
                   </motion.div>
                 )}
-                <motion.form
-                  ref={route === "list" ? quickReveal : undefined}
-                  className="tile frost quick-add"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!quick.trim() || saving || !connection.online) return;
-                    const submitter = (event.nativeEvent as SubmitEvent).submitter;
-                    const focusRevision = quickFocusRevision.current;
-                    const ownsFocus = document.activeElement === quickInput.current ||
-                      document.activeElement === submitter || (!!submitter && document.activeElement === document.body);
-                    const title = quick,
-                      payload = { title, scheduledDate: addDate };
-                    const operation = quickRequest.current.begin(payload);
-                    if (!operation) return;
-                    // Disabling the submit button can move focus to BODY before the response.
-                    if (ownsFocus) quickInput.current?.focus();
-                    void run(async () => {
-                      try {
-                        const created = await client.createTask(payload, { idempotencyKey: operation.key });
-                        notify({
-                          message: settings.language === "en" ? `Added “${created.task.title}”` : `已添加「${created.task.title}」`,
-                        });
-                        const restoreFocus = ownsFocus && activePage.current.route === route && quickFocusRevision.current === focusRevision && (
-                          document.activeElement === quickInput.current || document.activeElement === submitter ||
-                          document.activeElement === document.body
-                        );
-                        if (quickRequest.current.commit(operation)) setQuick("");
-                        if (restoreFocus) requestAnimationFrame(() => {
-                          if (activePage.current.route === route && quickFocusRevision.current === focusRevision)
-                            quickInput.current?.focus();
-                        });
-                      } finally { quickRequest.current.settle(); }
-                    });
-                  }}
-                >
-                  <div className="quick-row">
-                    <motion.button
-                      className={`quick-disc ${quickFocused || quick.trim() ? "focused" : ""}`}
-                      type={quick.trim() ? "submit" : "button"}
-                      onClick={() => {
-                        if (!quick.trim()) quickInput.current?.focus();
-                      }}
-                      disabled={!connection.online || saving}
-                      aria-label={t("save")}
-                      whileTap={reduced ? undefined : { scale: 0.9 }}
-                    >
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        <motion.span
-                          key={quick.trim() ? "send" : "plus"}
-                          initial={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
-                          animate={{
-                            opacity: 1,
-                            scale: 1,
-                            rotate:
-                              !quick.trim() && quickFocused && !reduced
-                                ? 90
-                                : 0,
-                          }}
-                          exit={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
-                          transition={reduced ? { duration: 0.12 } : motionTokens.snap}
-                        >
-                          <Icon name={quick.trim() ? "up" : "plus"} size={20} />
-                        </motion.span>
-                      </AnimatePresence>
-                    </motion.button>
-                    <input
-                      ref={quickInput}
-                      value={quick}
-                      onFocus={() => setQuickFocused(true)}
-                      onBlur={() => setQuickFocused(false)}
-                      onInput={() => quickRequest.current.edited()}
-                      onChange={(event) => setQuick(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (
-                          isCompositionKey(event.nativeEvent) &&
-                          event.key === "Enter"
-                        )
-                          event.preventDefault();
-                      }}
-                      placeholder={
-                        addDate && addDate !== board?.context.today
-                          ? `${settings.language === "en" ? "Add to" : "添加到"} ${dayLabel(addDate!, settings.language)}…`
-                          : settings.language === "en"
-                            ? "Add to today…"
-                            : "添加到今天…"
-                      }
-                      aria-label={
-                        settings.language === "en"
-                          ? "Quick add to today"
-                          : "快速添加到今天"
-                      }
-                      disabled={!connection.online}
-                    />
-                    {!quick.trim() && (
-                      <button
-                        className="icon-button"
-                        type="button"
-                        onClick={() => edit(undefined, quick, true)}
-                        aria-label={t("details")}
-                      >
-                        <Icon name="edit" />
-                      </button>
-                    )}
-                  </div>
-                  <AnimatePresence>
-                    {(quickFocused || quick.trim()) && (
-                      <motion.div
-                        className="quick-details"
-                        initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                        transition={reduced ? { duration: 0.12 } : motionTokens.snap}
-                      >
-                        <span>
-                          <Icon name="calendar" size={12} />
-                          {addDate
-                            ? dayLabel(
-                                addDate,
-                                settings.language,
-                                board?.context.today,
-                              )
-                            : t("today")}
-                        </span>
-                        <button
-                          className="text-button"
-                          type="button"
-                          onClick={() => edit(undefined, quick, true)}
-                        >
-                          {t("details")}
-                        </button>
-                        <span>↵</span>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </motion.form>
+                {!windowsHome && quickForm}
+                {windowsHome && (
+                  <footer className="desktop-controls">
+                    <EdgePreviewButton settings={settings} disabled={saving} onEnable={async () => {
+                      const next = { ...settings, notchEnabled: true };
+                      await saveSettings(next);
+                      setSettings(next);
+                    }} />
+                    <button type="button" onClick={() => navigate("reminders")}>
+                      <Icon name="bell" size={16} />{settings.language === "en" ? "Reminders" : "提醒中心"}
+                    </button>
+                  </footer>
+                )}
               </>
             )}
             {route === "completed" && (
@@ -1676,7 +1804,10 @@ export function Panel() {
             {route === "detail" && selected && (
               <Detail
                 key={selected.id}
+                windows={platform === "windows"}
                 task={selected}
+                onTools={task => { navigate("tools"); setSelected(task); }}
+                onFocus={startFocus}
                 language={settings.language}
                 today={board?.context.today ?? calendarState.anchor}
                 online={connection.online}
@@ -1750,7 +1881,7 @@ export function Panel() {
                           ? "detail"
                           : (previous?.route ?? "list"),
                       );
-                      setQuick("");
+                      clearQuick();
                     }
                   } else if (activePage.current.route === "form" && ownDraft) {
                     // Reopening the same logical draft creates a new mounted form. Its own earlier
@@ -1781,29 +1912,33 @@ export function Panel() {
                 onReconnect={reconnect}
               />
             )}
+            </Suspense>
+            </PageBoundary>
           </RouteSurface>
         </AnimatePresence>
       </div>
-      <AnimatePresence>
+      <AnimatePresence mode={platform === "windows" ? "wait" : "sync"}>
         {toast && (
           <motion.aside
             key={toast.id}
-            className={`toast graphite ${toast.kind === "error" ? "toast-error" : ""} ${route !== "list" && route !== "calendar" ? "toast-top" : ""}`}
+            className={platform === "windows" ? "operation-feedback" : `toast graphite ${toast.kind === "error" ? "toast-error" : ""} ${route !== "list" && route !== "calendar" ? "toast-top" : ""}`}
             role={toast.kind === "error" ? "alert" : "status"}
+            aria-atomic="true"
             style={{ transformOrigin: route !== "list" && route !== "calendar" ? "top" : "bottom" }}
             initial={
-              reduced
+              reduced || platform === "windows"
                 ? { opacity: 0 }
                 : { opacity: 0, y: route !== "list" && route !== "calendar" ? -16 : 16, scale: 0.96 }
             }
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={
-              reduced
+              reduced || platform === "windows"
                 ? { opacity: 0, transition: { duration: 0.12 } }
                 : { opacity: 0, scale: 0.96, transition: { duration: 0.14, ease: "easeIn" } }
             }
-            transition={reduced ? { duration: 0.12 } : motionTokens.settle}
+            transition={reduced || platform === "windows" ? { duration: 0.12 } : motionTokens.settle}
           >
+            {platform === "windows" && <span className="feedback-symbol" aria-hidden="true">{toast.kind === "error" ? "!" : <Icon name="check" size={13} />}</span>}
             <span className="toast-message">{toast.message}</span>
             {toast.undo && (
               <button
@@ -1820,7 +1955,7 @@ export function Panel() {
               aria-label={settings.language === "en" ? "Dismiss" : "关闭提示"}
               onClick={() => dismiss(toast.id)}
             >
-              <Icon name="close" size={10} />
+              <Icon name="close" size={platform === "windows" ? 14 : 10} />
             </button>
           </motion.aside>
         )}

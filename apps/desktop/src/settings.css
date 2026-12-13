@@ -69,6 +69,8 @@
 .settings-preview-notch.preview-top.in-menu-bar { top: 0; height: 1.25rem; border-radius: 0 0 5px 5px; }
 .settings-preview-notch.preview-left { top: 48%; left: 0; width: 30px; border-radius: 0 5px 5px 0; }
 .settings-preview-notch.preview-right { top: 48%; right: 0; width: 30px; border-radius: 5px 0 0 5px; }
+.settings-preview-notch.preview-bottom { bottom: 0; left: calc(50% - 15px); width: 30px; gap: 5px; border-radius: 5px 5px 0 0; }
+body[data-platform="windows"] .settings-preview-notch.preview-top { top: 0; left: calc(50% - 15px); width: 30px; gap: 5px; border-radius: 0 0 5px 5px; }
 .settings-preview-notch.is-off { opacity: .15; }
 .settings-diagnostics summary { list-style: none; }
 .settings-diagnostics summary::-webkit-details-marker { display: none; }

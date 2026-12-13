@@ -3126,26 +3126,6 @@ body[data-native="true"][data-surface="notch"] .notch {
   .cue-row { transition: none; }
 }
 
-/* Windows cannot fade the window itself, so the page does it (macOS fades the whole window).
-   The tiles' own arrival is the Motion reveal (useReveal) on both platforms. */
-@keyframes panel-page-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-body[data-surface="panel"][data-panel-phase="reveal"]:not([data-platform="macos"]) .panel-shell {
-  animation: panel-page-in 0.16s ease-out both;
-}
-body[data-surface="panel"][data-panel-phase="hiding"]:not([data-platform="macos"]) .panel-shell {
-  opacity: 0;
-  transition: opacity 0.18s ease-in;
-}
-@media (prefers-reduced-motion: reduce) {
-  body[data-surface="panel"] .panel-shell {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 /* The browser preview's stand-in window is as tall as the notch asked for. */
 body[data-native="false"][data-surface="notch"] .notch { height: 100%; }
 
@@ -3161,6 +3141,21 @@ body[data-native="false"][data-surface="notch"] .notch { height: 100%; }
 .notch-overflow-count { font-size: 10px; }
 .notch-top .notch-badge { width: 18px; height: 18px; }
 .notch-top .notch-badge .numeral { font-size: 10px; }
+
+body[data-platform="windows"] .notch:not(.notch-open) {
+  background: rgba(30, 32, 36, .87);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
+}
+body[data-platform="windows"] .notch-band:is(:hover, :focus-visible) { background: #26282c; }
+body[data-platform="windows"] .notch-band:focus-visible { box-shadow: inset 0 0 0 2px var(--orange); }
+body[data-platform="windows"] .notch-wing { justify-content: center; max-width: 34px; padding: 0; }
+body[data-platform="windows"] .notch-housing::before {
+  content: "";
+  display: block;
+  height: 12px;
+  margin-top: 7px;
+  border-left: 1px solid rgba(255, 255, 255, .24);
+}
 
 /* Standing notification strip: a graphite tile above the list, quiet unless something is wrong. */
 .notify-strip {

@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   client,
   defaults,
+  initialNotchMetrics,
   loadSettings,
   loadNotchMetrics,
   type NotchMetrics,
@@ -126,9 +127,9 @@ export function Notch() {
   const [announcement, setAnnouncement] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [settings, setSettings] = useState<DesktopSettings>(defaults);
-  const [bandHeight, setBandHeight] = useState(32);
-  const [compactWidth, setCompactWidth] = useState(229);
-  const [housingWidth, setHousingWidth] = useState(185);
+  const [bandHeight, setBandHeight] = useState(initialNotchMetrics.bandHeight);
+  const [compactWidth, setCompactWidth] = useState(initialNotchMetrics.compactWidth);
+  const [housingWidth, setHousingWidth] = useState(initialNotchMetrics.housingWidth);
   const inFlight = useRef(new Set<string>());
   const content = useRef<HTMLDivElement>(null);
   const hovering = useRef(false),
@@ -273,7 +274,7 @@ export function Notch() {
       hoverTimer.current = setTimeout(() => {
         // The pointer may have left, or the panel opened, while the delay ran.
         if (hovering.current && !panelVisible.current) setExpanded(true);
-      }, dial.hoverDelay);
+      }, platform === "windows" ? Math.max(420, dial.hoverDelay) : dial.hoverDelay);
   }
   function pointerLeave() {
     if (!hovering.current) return;
@@ -553,13 +554,15 @@ export function Notch() {
     commitCues();
   }, [runtime.board, runtime.rules]);
   useEffect(() => {
+    if (platform === "windows" && !expanded && !cues.length && !deferredCount) return;
+    setNow(Date.now());
     const timer = setInterval(() => {
       stack.current.sync(runtime.board?.all ?? [], runtime.rules);
       commitCues();
       setNow(Date.now());
       // A folded stack breathes once in a while so it does not become wallpaper.
       if (
-        !stackShownRef.current &&
+        platform !== "windows" && !stackShownRef.current &&
         !interaction.current.expanded &&
         stack.current.shown().length > 0 &&
         Date.now() - lastPulse.current >= PULSE_INTERVAL
@@ -569,7 +572,7 @@ export function Notch() {
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [runtime.board, runtime.rules]);
+  }, [runtime.board, runtime.rules, expanded, cues.length, deferredCount]);
   useEffect(() => {
     if (!featured || cueHovered || busyKeys.size > 0) return;
     const timer = setTimeout(() => setFeatured(false), dial.featureDuration);
@@ -699,7 +702,7 @@ export function Notch() {
   const nextId = next?.id ?? null;
   const online = runtime.connection.online;
   useEffect(() => {
-    if (!native) return;
+    if (!native || platform === "windows") return;
     void updateTray({
       language: settings.language,
       remaining,
@@ -741,14 +744,7 @@ export function Notch() {
     // An undo is never dropped because the action it undoes is still refreshing: it waits its turn.
     void actionGate.current.whenIdle(() => performAction(async () => {
       if (action.kind === "reopen") await client.reopenTask(action.taskId, { expectedVersion: action.version });
-      else if (action.kind === "reschedule")
-        await client.updateTask(action.taskId, {
-          expectedVersion: action.expectedVersion,
-          scheduledDate: action.scheduledDate,
-          scheduledAt: action.scheduledAt,
-          ...("dueDate" in action ? { dueDate: action.dueDate, dueAt: action.dueAt } : {}),
-          ...(action.scheduledAt || action.dueAt ? { timezone: action.timezone } : {}),
-        });
+      else if (action.kind === "reschedule") await taskCommands.undoReschedule(action);
     }));
   }
   // The row menu: the panel's items, run here. "Edit…" and "Delete…" need the panel, which opens
@@ -879,7 +875,9 @@ export function Notch() {
           aria-label={
             cues.length > 0
               ? n(`${cues.length} 项提醒等你处理，今日剩余 ${remaining} 项，悬停或点击展开`, `${cues.length} reminders waiting, ${remaining} left today. Hover or click to open.`)
-              : t("showPanel")
+              : !online ? n("TodoCue 离线，打开快览", "TodoCue is offline. Open quick look.")
+              : runtime.board ? n(`今日剩余 ${remaining} 项，打开快览`, `${remaining} left today. Open quick look.`)
+              : n("打开今天的快览", "Open today's quick look")
           }
         >
           <span className="notch-wing notch-wing-left">
@@ -1292,7 +1290,7 @@ export function Notch() {
                         className="icon-button"
                         onClick={() => closeQuickLook("fold-button")}
                         title={n("先收起，提醒仍留在刘海上", "Fold away; reminders stay on the notch")}
-                        aria-label={n("先收起提醒，仍留在刘海上", "Fold reminders away; they stay on the notch")}
+                        aria-label={n("收起提醒，稍后可从快览查看", "Fold reminders away. Review them in quick look.")}
                       >
                         <Icon name="close" size={10} />
                       </button>
@@ -1519,7 +1517,7 @@ function CueCard({
               className="icon-button cue-fold"
               onClick={onFold}
               title={n("先收起，提醒仍留在刘海上", "Fold away; reminders stay on the notch")}
-              aria-label={n("先收起提醒，仍留在刘海上", "Fold reminders away; they stay on the notch")}
+              aria-label={n("收起提醒，稍后可从快览查看", "Fold reminders away. Review them in quick look.")}
             >
               <Icon name="close" size={11} />
             </button>

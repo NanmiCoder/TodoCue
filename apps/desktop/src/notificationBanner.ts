@@ -1,5 +1,5 @@
 import type { DoctorReport, RuntimeEvent } from "@todocue/shared";
-import { invisibleReason } from "./notification.js";
+import { invisibleReason, notificationStatus } from "./notification.js";
 import type { Platform } from "./platform.js";
 
 /**
@@ -42,35 +42,38 @@ export function notificationBanner(doctor: DoctorReport | null | undefined, opti
   const en = language === "en";
   const text = (zh: string, english: string) => (en ? english : zh);
   const notifier = doctor.notifier;
-  const mac = platform !== "windows";
-
-  if (notifier.authorization === "denied") {
+  if (platform === "windows") {
+    const status = notificationStatus(notifier, platform, language);
+    if (status.state === "denied" || status.state === "invisible" || status.state === "unsupported") {
+      return {
+        kind: status.state === "unsupported" ? (notifier.registered === false ? "unregistered" : "degraded") : status.state,
+        severity: "error",
+        message: status.reason,
+        action: status.actions.openSettings ? { type: "openSettings", label: text("打开系统设置", "Open settings") } : null,
+      };
+    }
+  } else if (notifier.authorization === "denied") {
     return {
       kind: "denied",
       severity: "error",
-      message: mac
-        ? text("通知已被关闭，提醒不会弹出。", "Notifications are off, so reminders won’t appear.")
-        : text("通知已被关闭，或被专注助手拦下，提醒不会弹出。", "Notifications are off or held back by Focus Assist, so reminders won’t appear."),
+      message: text("通知已被关闭，提醒不会弹出。", "Notifications are off, so reminders won’t appear."),
       action: { type: "openSettings", label: text("打开系统设置", "Open settings") },
     };
-  }
-  if (notifier.authorization === "notDetermined" && notifier.available) {
+  } else if (notifier.authorization === "notDetermined" && notifier.available) {
     return {
       kind: "notDetermined",
       severity: "error",
       message: text("TodoCue 还没有通知权限，提醒不会弹出。", "TodoCue isn’t allowed to send notifications yet, so reminders won’t appear."),
       action: { type: "request", label: text("允许通知", "Allow") },
     };
-  }
-  if (notifier.registered === false) {
+  } else if (notifier.registered === false) {
     return {
       kind: "unregistered",
       severity: "error",
       message: invisibleReason({ registered: false, alertStyle: notifier.alertStyle }, platform, language),
       action: null,
     };
-  }
-  if (notifier.visible === false && (notifier.authorization === "authorized" || notifier.authorization === "provisional")) {
+  } else if (notifier.visible === false && (notifier.authorization === "authorized" || notifier.authorization === "provisional")) {
     return {
       kind: "invisible",
       severity: "error",
@@ -103,7 +106,7 @@ export function notificationBanner(doctor: DoctorReport | null | undefined, opti
       action: failed > 0 || retrying > 0 ? { type: "retry", label: text("重新发送", "Re-send") } : null,
     };
   }
-  if (notifier.degraded) {
+  if (platform !== "windows" && notifier.degraded) {
     return {
       kind: "degraded",
       severity: "warn",

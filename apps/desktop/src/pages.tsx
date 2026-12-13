@@ -19,14 +19,16 @@ import type {
 import { client } from "./bridge.js";
 import { Icon } from "./icons.js";
 import { TaskRow } from "./components.js";
+import { RescheduleDialog } from "./RescheduleDialog.js";
+import { taskCommands } from "./taskCommands.js";
 import { menuTriggers, type MenuAnchor } from "./ContextMenu.js";
 import {
   dayLabel,
   dateOf,
   ghostDates,
   planDate,
-  reschedule,
-  landsAfterDeadline,
+  rescheduleUndo,
+  type RescheduleMode,
   shiftDate,
   calendarFirstWeekday,
   calendarDays,
@@ -41,6 +43,8 @@ import { pageDirection } from "./motionKit.js";
 import { LatestRequest } from "./model.js";
 import { failureOf } from "./errors.js";
 import { isSubmitChord } from "./platform.js";
+import { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
+export { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
 import type { NotifyInput } from "./toast.js";
 import { EmptyState } from "./states.js";
 import {
@@ -178,7 +182,7 @@ export function CalendarPage({
       const task = visible.find((task) => task.id === id);
       setOver(null);
       setDragging(null);
-      if (task) void move(task, day);
+      if (online && task?.status === "todo" && planDate(task) !== day) setConfirm({ task, date: day });
     },
   });
   const zh = language !== "en";
@@ -262,28 +266,15 @@ export function CalendarPage({
     setState(current => ({ ...current, ...next }));
     onQuickDate(next.selected);
   }
-  async function move(task: Task, date: string, allow = false) {
+  async function move(task: Task, date: string, mode: RescheduleMode) {
     if (!online) return;
-    if (landsAfterDeadline(task, date) && !allow) {
-      setConfirm({ task, date });
-      return;
-    }
     try {
-      const { task: moved } = await client.updateTask(task.id, reschedule(task, date));
+      const { task: moved } = await taskCommands.reschedule(task, date, mode);
       setRevision((value) => value + 1);
       setConfirm(null);
       onNotify({
-        message: zh
-          ? `已改期至 ${dayLabel(date, language, today)}，截止与提醒保持原值`
-          : `Moved to ${dayLabel(date, language, today)}; deadline and reminder unchanged`,
-        undo: {
-          kind: "reschedule",
-          taskId: task.id,
-          scheduledDate: task.scheduledDate,
-          scheduledAt: task.scheduledAt,
-          timezone: task.timezone,
-          expectedVersion: moved.version,
-        },
+        message: `${zh ? "已改期至" : "Moved to"} ${dayLabel(date, language, today)}`,
+        undo: rescheduleUndo(task, moved),
       });
     } catch (error) {
       setConfirm(null);
@@ -494,24 +485,9 @@ export function CalendarPage({
         </AnimatePresence>
       </section>
       {confirm && (
-        <div className="confirmation frost" role="alertdialog">
-          <h3>{zh ? "计划晚于截止时间" : "Plan is past the deadline"}</h3>
-          <p>
-            {zh
-              ? `将「${confirm.task.title}」改期到 ${dayLabel(confirm.date, language, today)}，会晚于原截止时间。截止日期和提醒时间将保持原值。`
-              : `Moving “${confirm.task.title}” to ${dayLabel(confirm.date, language, today)} lands after its deadline. The deadline and reminder keep their values.`}
-          </p>
-          <button
-            className="pill"
-            disabled={!online}
-            onClick={() => void move(confirm.task, confirm.date, true)}
-          >
-            {zh ? "保留截止日期并改期" : "Reschedule"}
-          </button>
-          <button className="text-button" onClick={() => setConfirm(null)}>
-            {zh ? "取消" : "Cancel"}
-          </button>
-        </div>
+        <RescheduleDialog tasks={[confirm.task]} date={confirm.date} dateLocked language={language}
+          disabled={!online} onCancel={() => setConfirm(null)}
+          onConfirm={(date, mode) => move(confirm.task, date, mode)} />
       )}
     </div>
   );
@@ -893,34 +869,6 @@ export function PeriodicPage({
   );
 }
 
-export interface PeriodicDraft {
-  sessionId: string;
-  key: string;
-  original?: PeriodicReminder;
-  config: CreatePeriodicReminderInput;
-}
-export function newPeriodicDraft(
-  rule?: PeriodicReminder,
-  language = "zh-CN",
-): PeriodicDraft {
-  return {
-    sessionId: crypto.randomUUID(),
-    key: crypto.randomUUID(),
-    original: rule,
-    config: {
-      title:
-        rule?.title ?? (language !== "en" ? "起来活动一下" : "Time to move"),
-      intervalMinutes: rule?.intervalMinutes ?? 30,
-      weekdays: rule?.weekdays ?? [1, 2, 3, 4, 5, 6, 7],
-      windows: rule?.windows ?? [{ start: "09:00", end: "18:00" }],
-      mode: rule?.mode ?? "after_completion",
-      followUpMinutes: rule?.followUpMinutes ?? 10,
-      enabled: rule?.enabled ?? true,
-      timezone:
-        rule?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-    },
-  };
-}
 export function PeriodicForm({
   initial,
   language,

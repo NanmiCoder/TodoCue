@@ -3,8 +3,8 @@ import type { Platform } from "./platform.js";
 
 /**
  * One notification story for every host. macOS reports an authorization decision from the
- * notification centre; Windows reports whether the app's toasts are enabled (they can be off
- * in Settings or held back by Focus Assist). Anything else degrades to "unknown".
+ * notification centre; Windows reports whether the app's toasts are enabled, not whether
+ * a particular banner was shown. Anything else degrades to "unknown".
  */
 export type NotificationState = "granted" | "invisible" | "denied" | "unknown" | "unsupported";
 
@@ -35,12 +35,12 @@ export function invisibleReason(notifier: Pick<Notifier, "alertStyle" | "registe
   const en = language === "en";
   if (notifier.registered === false)
     return en
-      ? "Windows has no registration for TodoCue's notifications, so reminders may be dropped silently. Reinstall TodoCue."
-      : "Windows 里没有登记 TodoCue 的通知身份，提醒可能被系统悄悄丢弃。请重新安装 TodoCue。";
+      ? "Windows couldn’t register notifications. Reinstall TodoCue."
+      : "Windows 通知注册失败，请重新安装 TodoCue。";
   if (platform === "windows")
     return en
-      ? "Allowed, but TodoCue's notifications are off in Windows Settings › System › Notifications, so reminders will not appear."
-      : "已授权，但 Windows 设置 › 系统 › 通知里 TodoCue 的通知被关了，提醒不会显示。";
+      ? "Check both Notifications and TodoCue in Windows Settings › System › Notifications."
+      : "请在 Windows 设置 › 系统 › 通知中检查总开关和 TodoCue 开关。";
   if (notifier.alertStyle === "none")
     return en
       ? "Allowed, but the alert style is “None”, so reminders will not appear. Choose Banners or Alerts in System Settings › Notifications › TodoCue."
@@ -48,6 +48,40 @@ export function invisibleReason(notifier: Pick<Notifier, "alertStyle" | "registe
   return en
     ? "Allowed, but the system will not show TodoCue's notifications. Check System Settings › Notifications › TodoCue."
     : "已授权，但系统不会显示 TodoCue 的通知。请检查系统设置 › 通知 › TodoCue。";
+}
+
+function windowsStatus(notifier: Notifier, language: string): NotificationStatus {
+  const text = (zh: string, english: string) => language === "en" ? english : zh;
+  const status = (state: NotificationState, reason: string, openSettings = false, test = false): NotificationStatus => ({
+    state, reason, raw: notifier.authorization, actions: { request: false, openSettings, test },
+  });
+  if (!notifier.available) return status("unsupported", text(
+    "通知组件不可用，请重启 TodoCue。若仍未恢复，请重新安装。",
+    "Notifications are unavailable. Restart TodoCue or reinstall it if the problem persists.",
+  ));
+  if (notifier.registered === false) return status("unsupported", invisibleReason(notifier, "windows", language));
+  switch (notifier.detail) {
+    case "SettingNotFound":
+      return status("unknown", text("Windows 暂未返回通知状态，可试发一条提醒。", "Windows hasn’t reported a notification setting yet. Try a test reminder."), true, true);
+    case "DisabledByGroupPolicy":
+      return status("denied", text("组织策略禁止发送通知，请联系管理员。", "Your organization blocks notifications. Contact your administrator."));
+    case "DisabledByManifest":
+      return status("denied", text("Windows 不允许此安装版本发送通知，请重新安装 TodoCue。", "Windows blocks notifications for this installation. Reinstall TodoCue."));
+    case "DisabledForApplication":
+      return status("denied", text("请在 Windows 设置 › 系统 › 通知中开启 TodoCue。", "Turn on TodoCue in Windows Settings › System › Notifications."), true);
+    case "DisabledForUser":
+      return status("denied", text("请在 Windows 设置 › 系统 › 通知中开启通知总开关。", "Turn on the main Notifications switch in Windows Settings › System › Notifications."), true);
+  }
+  if (notifier.authorization === "denied") return status("denied", invisibleReason(notifier, "windows", language), true);
+  if (notifier.authorization !== "authorized" && notifier.authorization !== "provisional") return status("unknown", text(
+    "无法确认 Windows 通知状态，请检查系统通知设置。",
+    "Couldn’t check notification access. Review Windows notification settings.",
+  ), true, true);
+  if (notifier.visible === false) return status("invisible", invisibleReason(notifier, "windows", language), true);
+  return status("granted", text(
+    "若看不到提醒，请检查 TodoCue 的通知横幅和 Windows 勿扰设置。",
+    "If reminders don’t appear, check TodoCue’s notification banners and Do not disturb in Windows.",
+  ), true, true);
 }
 
 export function notificationStatus(notifier: Notifier | undefined, platform: Platform, language: string): NotificationStatus {
@@ -61,6 +95,7 @@ export function notificationStatus(notifier: Notifier | undefined, platform: Pla
       actions: { request: false, openSettings: true, test: false },
     };
   }
+  if (platform === "windows") return windowsStatus(notifier, language);
   if (!notifier.available) {
     return {
       state: "unsupported",
@@ -73,8 +108,6 @@ export function notificationStatus(notifier: Notifier | undefined, platform: Pla
   switch (notifier.authorization) {
     case "authorized":
     case "provisional":
-      // Allowed is not the same as shown: with alert style "none" (macOS) or app notifications
-      // switched off (Windows) the system accepts a reminder and displays nothing.
       if (notifier.visible === false) {
         return {
           state: "invisible",
@@ -93,10 +126,7 @@ export function notificationStatus(notifier: Notifier | undefined, platform: Pla
       return {
         state: "denied",
         raw: "denied",
-        reason:
-          platform === "windows"
-            ? text("通知已被关闭，或被专注助手 / 勿扰拦下。请在 Windows 设置 › 系统 › 通知 中开启 TodoCue。", "Notifications are off, or held back by Focus Assist. Turn TodoCue on in Windows Settings › System › Notifications.")
-            : text("系统只询问一次，请在系统设置 › 通知中手动开启 TodoCue。", "The system asks only once. Turn TodoCue on in System Settings › Notifications."),
+        reason: text("系统只询问一次，请在系统设置 › 通知中手动开启 TodoCue。", "The system asks only once. Turn TodoCue on in System Settings › Notifications."),
         actions: { request: false, openSettings: true, test: true },
       };
     case "notDetermined":
@@ -117,8 +147,11 @@ export function notificationStatus(notifier: Notifier | undefined, platform: Pla
 }
 
 /** Result sentence after "测试通知". */
-export function testResultLabel(result: { ok: boolean; channel?: string | null }, language: string): string {
+export function testResultLabel(result: { ok: boolean; channel?: string | null }, language: string, platform?: Platform): string {
   if (!result.ok) return language === "en" ? "Could not send" : "发送失败";
+  if (result.channel === "windows-toast" || platform === "windows") return language === "en"
+    ? "Submitted to Windows. If no banner appears, check Notification Center, TodoCue’s banners and Do not disturb."
+    : "已提交给 Windows。若未弹出，请查看通知中心，并检查 TodoCue 的通知横幅和勿扰设置。";
   // "Submitted" is all the runtime can know: whether the system then shows it depends on Focus and the alert style.
   return language === "en"
     ? `Handed to the system (${result.channel ?? "?"}). If you don't see it, check Focus mode and the notification style.`
@@ -126,13 +159,18 @@ export function testResultLabel(result: { ok: boolean; channel?: string | null }
 }
 
 /** Result sentence after asking for permission. */
-export function requestResultLabel(result: { authorization: string; needsSystemSettings: boolean; requeued?: number }, platform: Platform, language: string): string {
+export function requestResultLabel(result: { authorization: string; needsSystemSettings: boolean; requeued?: number; detail?: string | null; available?: boolean }, platform: Platform, language: string): string {
   const en = language === "en";
   if (result.authorization === "authorized" || result.authorization === "provisional") {
     const again = result.requeued ?? 0;
     if (again > 0) return en ? `Allowed. Re-sending ${again} missed reminder${again === 1 ? "" : "s"}` : `已授权，正在重新发送 ${again} 条没送达的提醒`;
     return en ? "Allowed" : "已授权";
   }
+  if (platform === "windows") return windowsStatus({
+    available: result.available ?? true,
+    authorization: result.authorization === "denied" || result.needsSystemSettings ? "denied" : "unknown",
+    detail: result.detail ?? null,
+  }, language).reason;
   if (result.needsSystemSettings || result.authorization === "denied")
     return notificationStatus({ available: true, authorization: "denied", detail: null }, platform, language).reason;
   return (en ? "Permission: " : "授权：") + result.authorization;

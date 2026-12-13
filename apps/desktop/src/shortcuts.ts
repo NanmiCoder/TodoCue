@@ -13,6 +13,7 @@ export interface ShortcutEvent {
 }
 
 export interface ShortcutState {
+  commandKey?: "k" | "j" | "l";
   route: string;
   menuOpen: boolean;
   pendingDelete: boolean;
@@ -25,6 +26,7 @@ export interface ShortcutState {
 }
 
 export type ShortcutIntent =
+  | { kind: "tools" }
   | { kind: "closeMenu" }
   | { kind: "cancelDelete" }
   | { kind: "cancelMove" }
@@ -71,6 +73,7 @@ export function shortcutFor(
   }
   if (!primary) return null;
   if (event.shiftKey && key === "k") return { intent: { kind: "toggleCalendar" }, preventDefault: true };
+  if (!event.shiftKey && key === (state.commandKey ?? "k") && !state.pendingDelete && !state.pendingMove) return { intent: { kind: "tools" }, preventDefault: true };
   if (!event.shiftKey && key === "z") {
     // A visible undo wins; inside a text field the shortcut stays the field's own undo.
     const action = state.canWrite ? undoForShortcut(state.toast, isEditable(event.target ?? null)) : null;

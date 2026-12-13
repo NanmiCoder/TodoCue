@@ -20,11 +20,15 @@ export interface DesktopSettings {
   height: number;
   notchEnabled: boolean;
   notchDisplay: { id: string; name: string } | null;
-  notchPlacement: "top" | "left" | "right";
+  notchPlacement: "top" | "left" | "right" | "bottom";
+  notchOffset?: number;
   quietFullscreen: boolean;
   /** Time away from the computer counts as the break a habit reminder asks for (host reads the idle time). */
   awayCountsAsBreak: boolean;
   shortcut: string | null;
+  captureShortcut: string | null;
+  selectionShortcut: string | null;
+  commandKey: "k" | "j" | "l";
   autostart: boolean;
 }
 export const native = isTauri();
@@ -32,8 +36,11 @@ import { platform, type Platform } from "./platform.js";
 /** The one place the host OS is read from the WebView lives in platform.ts. */
 export { platform, type Platform };
 export interface NotchMetrics { bandHeight: number; compactWidth: number; housingWidth: number }
+export const initialNotchMetrics: NotchMetrics = platform === "windows"
+  ? { bandHeight: 26, compactWidth: 88, housingWidth: 0 }
+  : { bandHeight: 32, compactWidth: 229, housingWidth: 185 };
 export async function loadNotchMetrics(): Promise<NotchMetrics> {
-  return native ? invoke<NotchMetrics>("notch_metrics") : { bandHeight: 32, compactWidth: 229, housingWidth: 185 };
+  return native ? invoke<NotchMetrics>("notch_metrics") : initialNotchMetrics;
 }
 export interface NotchDisplay {
   id: string;
@@ -54,9 +61,13 @@ export const defaults: DesktopSettings = {
   notchEnabled: true,
   notchDisplay: null,
   notchPlacement: "top",
+  notchOffset: 0.5,
   quietFullscreen: true,
   awayCountsAsBreak: true,
   shortcut: null,
+  captureShortcut: platform === "windows" ? "Control+Alt+KeyN" : null,
+  selectionShortcut: platform === "windows" ? "Control+Alt+Shift+KeyN" : null,
+  commandKey: "k",
   autostart: false,
 };
 
@@ -161,8 +172,11 @@ export async function openTaskComposer() {
       new CustomEvent("todocue:route", { detail: { kind: "new_task" } }),
     );
 }
-export async function hidePanel() {
-  if (native) await invoke("panel_hide");
+export async function hidePanel(reason: "manual" | "blur" = "manual") {
+  if (native) await invoke("panel_hide", { automatic: reason === "blur" });
+}
+export async function previewEdge() {
+  if (native) await invoke("preview_edge");
 }
 export async function startDrag() {
   if (native) await invoke("panel_drag");
