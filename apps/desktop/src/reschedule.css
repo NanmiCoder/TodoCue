@@ -1,0 +1,46 @@
+.reschedule-dialog {
+  width: min(340px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 18px;
+  color: var(--text);
+  background: linear-gradient(var(--frost), var(--frost)), Canvas;
+  border: 1px solid var(--rim);
+  border-radius: 22px;
+  box-shadow: 0 14px 42px #0003;
+  text-align: left;
+}
+.reschedule-dialog::backdrop { background: #12131655; }
+.reschedule-dialog h2 { font-size: 17px; margin: 0; }
+.reschedule-dialog p { margin: 4px 0 0; line-height: 1.45; }
+.reschedule-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reschedule-date, .reschedule-actions, .detail-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reschedule-date { justify-content: space-between; margin: 12px 0; }
+.reschedule-date input { border: 1px solid var(--rim); padding: 5px 8px; border-radius: 9px; }
+.reschedule-dialog fieldset { padding: 4px; margin: 0; min-width: 0; border: 1px solid var(--rim); border-radius: 12px; }
+.reschedule-dialog legend { margin-left: 6px; font-size: 12px; }
+.reschedule-dialog fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.reschedule-dialog fieldset input { accent-color: var(--orange); margin: 0; }
+.reschedule-dialog fieldset label:has(:checked) { background: #f26a2e20; }
+.reschedule-preview { margin-top: 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.reschedule-preview span { color: var(--muted); }
+.reschedule-preview dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 4px; }
+.reschedule-preview dd { text-align: right; margin: 0; }
+.reschedule-preview .reschedule-warning { background: #f26a2e20; padding: 6px 8px; border-radius: 8px; }
+.reschedule-actions { justify-content: flex-end; margin-top: 14px; }
+.reschedule-actions button { padding: 7px 14px; }
+.detail-shortcuts { padding: 0 12px; }
+.detail-shortcuts .pill { padding: 6px 10px; gap: 5px; font-size: 12px; }

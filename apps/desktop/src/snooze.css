@@ -1,0 +1,65 @@
+.snooze-dialog {
+  width: min(366px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--rim);
+  border-radius: 8px;
+  background: linear-gradient(var(--frost), var(--frost)), Canvas;
+  color: var(--text);
+  box-shadow: 0 12px 36px #0003;
+  text-align: start;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+body[data-platform="windows"] .snooze-dialog {
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+.snooze-dialog::backdrop { background: #12131655; }
+.snooze-dialog form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  max-height: calc(100dvh - 28px);
+  margin: 0;
+}
+.snooze-body { min-width: 0; overflow: auto; padding: 16px; }
+.snooze-body h2 { font-size: 17px; font-weight: 600; }
+.snooze-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.snooze-hint, .snooze-title { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.snooze-quick, .snooze-mode, .snooze-fields, .snooze-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.snooze-quick { margin: 14px 0; }
+.snooze-quick button { flex: 1 1 auto; }
+.snooze-dialog fieldset { padding: 0; margin: 0; min-width: 0; border: none; }
+.snooze-dialog legend { padding: 0; font-weight: 600; }
+.snooze-mode { gap: 0 16px; margin: 4px 0 8px; }
+.snooze-mode label { display: flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; }
+.snooze-mode input { margin: 0; accent-color: var(--orange); }
+.snooze-dialog button, .snooze-fields :is(input, select) {
+  border-radius: 8px;
+  background: var(--frost);
+  border: 1px solid var(--rim);
+  min-height: 32px;
+  padding: 5px 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.snooze-dialog button:enabled:hover { border-color: var(--orange); }
+.snooze-fields :is(input, select) { flex: 1 1 112px; }
+.snooze-fields input[type="date"] { flex-basis: 150px; }
+.snooze-fields input[type="time"] { flex-basis: 134px; }
+.snooze-preview { margin-top: 12px; font-variant-numeric: tabular-nums; }
+.snooze-preview [role="alert"] { color: var(--text); border-inline-start: 3px solid var(--orange); padding-inline-start: 6px; }
+.snooze-actions { justify-content: flex-end; border-top: 1px solid var(--rim); padding: 12px 16px; }
+.snooze-actions button { flex: 1 1 80px; }
+.snooze-actions button[type="submit"] {
+  background: var(--orange);
+  color: var(--graphite);
+  border-color: transparent;
+  font-weight: 600;
+}
