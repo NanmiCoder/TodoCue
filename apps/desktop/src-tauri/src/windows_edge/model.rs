@@ -407,6 +407,7 @@ pub struct Surface {
     pub invalid_minutes: bool,
     pub mode: Mode,
     pub editing: bool,
+    pub menu_open: bool,
     pub hidden_until: u64,
     pub panel: bool,
     pub fullscreen: bool,
@@ -607,6 +608,23 @@ impl Surface {
         }
     }
 
+    pub fn begin_menu(&mut self) -> bool {
+        if self.editing || self.menu_open {
+            return false;
+        }
+        self.menu_open = true;
+        self.dwell = None;
+        self.leave = None;
+        true
+    }
+
+    pub fn end_menu(&mut self, point: Point) {
+        self.menu_open = false;
+        if self.mode == Mode::Bar {
+            self.dismissed_at = Some(point);
+        }
+    }
+
     pub fn hide(&mut self, now_ms: u64) {
         self.collapse();
         self.hidden_until = now_ms + HIDE_MS;
@@ -659,6 +677,9 @@ impl Surface {
     pub fn hover(&mut self, now_ms: u64, pointer: Point, over: bool, tolerance: i32) {
         if self.hidden(now_ms) {
             self.collapse();
+            return;
+        }
+        if self.menu_open {
             return;
         }
         if self.editing {

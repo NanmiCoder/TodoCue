@@ -84,7 +84,7 @@ export function NotchPreferences({ settings, disabled, onChange }: {
           {([["tray", t("仅托盘", "Tray only")], ["edge", t("边缘浮条", "Edge bar")]] as const).map(([value, label]) => <RadioGroup.Item key={value} value={value} className="settings-segment tw:flex-1 tw:rounded-lg tw:px-2 tw:py-2 tw:text-xs tw:font-medium">{label}</RadioGroup.Item>)}
         </RadioGroup.Root>
         <p className={`tw:mt-2 ${hintClass}`} role="status">{settings.notchEnabled
-          ? t("收起主面板后，浮条显示今日剩余数。悬停 0.25 秒或点击展开清单，移开收起。有蓝点时点击查看提醒。右键可隐藏 30 分钟。", "Hide the panel to see today’s count. Hover for 0.25 s or click to open the list. Move away to collapse. With a blue dot, click to review reminders. Right-click to hide for 30 minutes.")
+          ? t("收起主面板后，浮条显示今日剩余数。悬停 0.25 秒或点击展开清单，移开收起。有蓝点时点击查看提醒。右键打开菜单，可选择打开主面板或隐藏浮条 30 分钟。", "Hide the panel to see today’s count. Hover for 0.25 s or click to open the list. Move away to collapse. With a blue dot, click to review reminders. Right-click for options to open the main panel or hide the bar for 30 minutes.")
           : t("不占桌面空间。悬停托盘图标看今日剩余，提醒照常送达。", "Keep the desktop clear. Hover over the tray icon for today’s count. Reminders still run.")}</p>
         {settings.notchEnabled && <EdgePreviewButton settings={settings} disabled={locked} />}
       </div>

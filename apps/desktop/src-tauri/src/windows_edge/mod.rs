@@ -1,6 +1,7 @@
 mod actions;
 mod dib;
 mod editor;
+mod menu;
 mod model;
 mod motion;
 mod paint;
@@ -90,7 +91,8 @@ fn change(app: &AppHandle, apply: impl FnOnce(&mut Edge, u64) + Send + 'static) 
 pub(super) fn publish(app: &AppHandle, update: Option<Update>) {
     change(app, move |edge, now| {
         if let Some(update) = update {
-            let interruptible = edge.press.is_none() && edge.pending.is_none();
+            let interruptible =
+                edge.press.is_none() && edge.pending.is_none() && !edge.surface.menu_open;
             edge.surface.update(
                 update.data,
                 update.reminder,
@@ -185,13 +187,26 @@ impl Press {
 enum Effect {
     Move(Dock, Selection),
     Open(Target),
+    Menu(Point, bool),
     Write(Request),
 }
 
 impl Effect {
-    fn run(self, app: AppHandle) {
+    fn run(self, app: AppHandle, owner: HWND) {
         match self {
             Self::Open(target) => route_target(&app, target),
+            Self::Menu(point, english) => {
+                let selected = menu::show(owner, point, english).unwrap_or_else(|error| {
+                    eprintln!("Could not open edge bar menu: {error}");
+                    None
+                });
+                change(&app, move |edge, now| {
+                    menu::finish(&mut edge.surface, point, selected, now)
+                });
+                if selected == Some(menu::Command::Open) {
+                    route_target(&app, Target::Open);
+                }
+            }
             Self::Move(dock, display) => {
                 let desktop = app.state::<Desktop>();
                 let mut next = desktop.settings.lock().unwrap().clone();
@@ -280,6 +295,7 @@ impl Edge {
     fn screen(&self, pointer: Point, dragging: bool) -> Option<usize> {
         let held = self.current.filter(|_| {
             self.press.is_some()
+                || self.surface.menu_open
                 || matches!(
                     self.surface.mode,
                     Mode::List | Mode::Compose | Mode::Summary | Mode::Receipt
@@ -309,6 +325,11 @@ impl Edge {
     }
 
     fn hide(&mut self, interval: u32) {
+        if self.surface.menu_open {
+            unsafe {
+                let _ = EndMenu();
+            }
+        }
         self.cancel_press();
         self.end_edit();
         self.surface.collapse();
@@ -675,15 +696,21 @@ impl Edge {
     }
 
     fn input(&mut self, message: u32, now: u64) -> Option<Effect> {
+        if self.surface.menu_open {
+            return None;
+        }
         let frame = self.popup.frame?;
         let pointer = match message {
-            WM_LBUTTONDOWN | WM_LBUTTONUP => window::message_pointer(),
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => window::message_pointer(),
             _ => window::pointer()?,
         };
         let inside = frame.interactive(pointer);
-        if message == WM_RBUTTONUP && inside {
-            self.surface.hide(now);
-            return None;
+        if message == WM_RBUTTONUP {
+            return (inside
+                && self.press.is_none()
+                && self.pending.is_none()
+                && self.surface.begin_menu())
+            .then_some(Effect::Menu(pointer, self.settings.language == "en"));
         }
         if message == WM_LBUTTONDOWN && inside && self.pending.is_none() {
             self.landing = None;
@@ -834,7 +861,7 @@ fn dispatch(hwnd: HWND, message: u32, word: usize) -> bool {
         return false;
     };
     if let Some((effect, app)) = result {
-        effect.run(app);
+        effect.run(app, hwnd);
     }
     true
 }
