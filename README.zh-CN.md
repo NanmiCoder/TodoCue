@@ -127,7 +127,9 @@ npx skills add NanmiCoder/TodoCue --skill todocue -g
 
 WorkBuddy 或其他未列出的客户端，可按其自定义 Skills 安装方式导入仓库中的 [`skills/todocue`](skills/todocue) 目录。参考 [WorkBuddy 自定义 Skills 文档](https://www.workbuddy.ai/docs/workbuddy/From-Beginner-to-Expert-Guide/Practice-Cases/Create-Skills)；命令行安装工具支持的客户端见 [Skills CLI](https://github.com/vercel-labs/skills#supported-agents)。
 
-安装后，在 Agent 对话中说：「用 TodoCue 把整理本周进展放到今天，归到工作项目，预计 25 分钟。」之后的查询、改期、提醒和完成，也都可以继续用自然语言操作。
+安装后，可以对 Agent 说「用 TodoCue 把整理本周进展放到今天，归到工作项目，预计 25 分钟」。如果 Agent 支持自动选择 Skill，之后直接说「十分钟后提醒我取快递」即可，无需每次都提到 TodoCue。
+
+想让 Agent 主动记录个人安排，可以告诉它「我提到已经定下来的个人安排时，帮我记到 TodoCue。有具体时间就到点提醒我。」Skill 会跳过尚未确定的想法、举例和 Agent 自己的执行步骤。
 
 Agent 需要能访问安装 TodoCue 的同一台电脑，并有执行本机命令的权限。仅在远程或云端加载 Skill，无法直接操作这台电脑的任务。
 

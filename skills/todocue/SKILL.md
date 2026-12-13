@@ -1,11 +1,21 @@
 ---
 name: todocue
-description: 通过 TodoCue CLI 或已配置的 MCP 创建和修改本机持久化待办，设置优先级（普通、低、重要、紧急）、计划、截止日期、提醒时间、备注、项目、预估时长，管理多图片/文件附件、每日/每周重复任务及喝水、活动等时段内周期提醒。用户提到 TodoCue，或已经选择用 TodoCue 记录和管理个人任务时使用；Agent 自己的临时执行步骤不自动写入个人待办。
+description: 用 TodoCue 管理个人待办和提醒，识别「记一下」「提醒我」「别忘了」等请求，无需每次点名，排除举例和闲聊。Capture, find and update personal tasks, including priorities, schedules, deadlines, attachments, recurring tasks and periodic reminders via CLI or MCP.
 ---
 
 # TodoCue
 
 Use TodoCue to manage the user's persistent tasks on this computer. The CLI and desktop app share a local runtime. A reminder can notify the user; it does not wake an agent or execute the task. Windows uses system notifications and an optional desktop edge strip; macOS also supports notch cards.
+
+## Recognize personal tasks
+
+When the user names TodoCue or has chosen it for personal tasks, act on clear requests without asking them to name the app again. Respect requests to use another tool, keep a list in chat or skip saving.
+
+- “记一下，周五交报告” creates a task for Friday. Resolve the date with `context`. Leave the reminder unset unless requested. A task without a date can go straight to the inbox.
+- “Remind me in ten minutes to pick up the parcel” sets just the reminder. If the requested notification time is unclear, ask when to remind them.
+- “把刚才的提醒改到三点” refers to the existing task. Resolve the task and time from context, then update it using its current version. Ask if the target or time remains ambiguous.
+
+If the user has opted into proactive capture, also save definite personal commitments such as “明早九点去取快递”. Set a notification alongside the plan only if requested or covered by their preference. Skip tentative ideas, quotations, examples, feature discussions and the agent's own work steps.
 
 ## Connect
 

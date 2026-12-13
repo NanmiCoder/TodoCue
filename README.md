@@ -128,7 +128,9 @@ npx skills add NanmiCoder/TodoCue --skill todocue -g
 
 For WorkBuddy or clients not listed by the installer, import the repository's [`skills/todocue`](skills/todocue) directory using the client's custom Skills setup. See [WorkBuddy's custom Skills guide](https://www.workbuddy.ai/docs/workbuddy/From-Beginner-to-Expert-Guide/Practice-Cases/Create-Skills) and the [Skills CLI supported agents](https://github.com/vercel-labs/skills#supported-agents).
 
-Then ask: “Use TodoCue to add a task to summarize this week's progress, plan it for today, put it under Work, and estimate 25 minutes.” Keep using natural language to query, reschedule, set reminders, and complete tasks.
+Try “Use TodoCue to add a task to summarize this week's progress, plan it for today, put it under Work, and estimate 25 minutes.” If your agent supports automatic Skill selection, you can then say “Remind me in ten minutes to pick up the parcel” without naming TodoCue again.
+
+To capture personal plans proactively, tell your agent “When I mention a definite personal commitment, save it in TodoCue. If I give a time, remind me then.” The Skill skips tentative ideas, examples and the agent's own work steps.
 
 The Agent must have access to the same computer where TodoCue is installed and permission to run local commands. Loading the Skill in a remote or cloud-only environment does not give it access to this computer's tasks.
 
