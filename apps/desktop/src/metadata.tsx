@@ -18,18 +18,26 @@ export function estimateLabel(minutes: number, language: string) {
     ? `${hours}h${rest ? ` ${rest}m` : ""}`
     : `${hours} 小时${rest ? ` ${rest} 分` : ""}`;
 }
+export function priorityLabel(priority: Task["priority"], language: string) {
+  if (priority === "none") return undefined;
+  return language === "en"
+    ? { low: "Low priority", medium: "Important", high: "Urgent" }[priority]
+    : { low: "低优先级", medium: "重要", high: "紧急" }[priority];
+}
 export function TaskMetadata({
   task,
   language,
   today,
   showProject = true,
   omitTodayTime = false,
+  compactToday = false,
 }: {
   task: Task;
   language: string;
   today?: string;
   showProject?: boolean;
   omitTodayTime?: boolean;
+  compactToday?: boolean;
 }) {
   const zh = language !== "en";
   const scheduled = task.scheduledAt
@@ -42,13 +50,12 @@ export function TaskMetadata({
     : task.dueDate
       ? dayLabel(task.dueDate, language, today)
       : null;
-  const omit =
-    omitTodayTime &&
-    task.scheduledAt &&
-    dateOf(task.scheduledAt, task.timezone) === today;
+  const omit = task.scheduledAt
+    ? omitTodayTime && dateOf(task.scheduledAt, task.timezone) === today
+    : compactToday && !!today && task.scheduledDate === today;
   return (
     <span className="task-meta">
-      {task.priority === "high" && (
+      {!compactToday && task.priority === "high" && (
         <Icon name="flag" size={10} style={{ color: "var(--orange)" }} />
       )}
       {scheduled && !omit && <span>{scheduled}</span>}
@@ -60,6 +67,7 @@ export function TaskMetadata({
               : ""
           }
         >
+          {compactToday && <Icon name="clock" size={12} />}
           {zh ? "截止 " : "Due "}
           {due}
         </span>

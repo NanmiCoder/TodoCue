@@ -1,0 +1,114 @@
+.workflow.page-scroll {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 15px 24px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.workflow-empty {
+  color: var(--muted);
+  padding: 16px;
+  text-align: center;
+}
+.workflow :is(section, fieldset, label:not(.wf-check)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.workflow section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rim);
+}
+.workflow fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.workflow label:not(.wf-check) {
+  gap: 3px;
+}
+.workflow h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.workflow .wf-row,
+.workflow .wf-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.workflow .wf-check {
+  justify-content: flex-start;
+  accent-color: var(--orange);
+}
+.workflow .wf-row > div {
+  min-width: 0;
+}
+.workflow small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.workflow :is(input:not([type=checkbox]), select, textarea, button, pre) {
+  min-width: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  padding: 6px 8px;
+  min-height: 29px;
+  font-size: 12px;
+}
+.workflow select {
+  flex: 1;
+  text-overflow: ellipsis;
+}
+.workflow option {
+  color: CanvasText;
+  background: Canvas;
+}
+.workflow button {
+  flex: none;
+  font-weight: 600;
+}
+.workflow button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--orange) 20%, transparent);
+}
+.workflow button.wf-primary,
+.workflow button.wf-primary:not(:disabled):hover {
+  color: var(--graphite);
+  background: var(--orange);
+}
+.workflow summary {
+  cursor: pointer;
+}
+.workflow pre,
+.workflow .wf-next {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 165px;
+  overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.workflow .wf-next {
+  border-left: 2px solid var(--orange);
+  padding-left: 8px;
+}
+.workflow .wf-feedback {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-top: 8px;
+  border-radius: 7px;
+  background: var(--graphite);
+  color: white;
+  padding: 5px 9px;
+}

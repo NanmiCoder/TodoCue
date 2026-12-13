@@ -1,0 +1,162 @@
+.inbox-page.page-scroll {
+  min-width: 0;
+  gap: 9px;
+  padding: 10px 14px 22px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.inbox-page > * {
+  flex-shrink: 0;
+}
+
+.inbox-page :is(.inbox-hint, .inbox-empty, .inbox-result, [role="alert"]) {
+  margin: 0;
+}
+
+.inbox-hint, .inbox-empty, .inbox-selection, .inbox-list span {
+  color: var(--muted);
+}
+
+.inbox-empty {
+  padding: 28px 8px;
+  text-align: center;
+}
+
+.inbox-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inbox-line :is(button, select, input:not([type="checkbox"])) {
+  min-height: 30px;
+  max-width: 100%;
+  border: 1px solid var(--rim);
+  border-radius: 9px;
+  background: var(--frost);
+  padding: 5px 9px;
+}
+
+.inbox-line input:not([type="checkbox"]) {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+
+.inbox-line button:not(:disabled):hover, .inbox-line select:not(:disabled):hover {
+  border-color: var(--orange);
+}
+
+.inbox-line button.inbox-main, .inbox-filters button[aria-pressed="true"] {
+  background: var(--orange);
+  color: var(--graphite);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.inbox-filters button span {
+  margin-inline-start: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inbox-page :is(button, select, input):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.inbox-wide {
+  width: 100%;
+}
+
+.inbox-result, .inbox-page [role="alert"] {
+  border-inline-start: 3px solid var(--orange);
+  padding: 5px 8px;
+}
+
+.inbox-selection {
+  justify-content: space-between;
+}
+
+.inbox-list label {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.inbox-page input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--orange);
+}
+
+.inbox-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  backdrop-filter: blur(16px);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--rim);
+  background: var(--frost);
+}
+
+.inbox-actions p {
+  margin: 0;
+}
+
+.inbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.inbox-list li {
+  display: flex;
+  border-bottom: 1px solid var(--rim);
+}
+
+.inbox-list li:is(:hover, .inbox-chosen) {
+  background: var(--frost);
+}
+
+.inbox-list label {
+  padding: 0 10px 0 6px;
+}
+
+.inbox-list button {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  padding: 9px 6px;
+  text-align: left;
+}
+
+.inbox-list strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.inbox-list button:hover strong {
+  text-decoration: underline;
+}
+
+.inbox-list .inbox-timing {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.inbox-list .inbox-timing:is([data-kind="missed"], [data-kind="failed"]),
+.inbox-list .inbox-failure {
+  color: var(--orange);
+}
