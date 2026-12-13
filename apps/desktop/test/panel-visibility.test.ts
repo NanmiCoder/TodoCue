@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { panelVisibility, watchPanelBlur, type PanelRoute } from "../src/panelVisibility.js";
+import { needsPanelFocus, panelVisibility, watchMenuBlur, watchPanelBlur, type PanelRoute } from "../src/panelVisibility.js";
 
 const clean = {
   route: "list",
@@ -33,6 +33,46 @@ describe("Windows panel visibility", () => {
 describe("Windows panel blur", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
+
+  it("only requests native focus for controls in an unfocused panel, never a portal menu", () => {
+    const field = { closest: () => true } as unknown as Element;
+    const menuItem = { closest: () => true } as unknown as Element;
+    const hasFocus = vi.fn(() => false);
+    const panel = { ownerDocument: { hasFocus }, contains: (node: Element) => node === field } as unknown as HTMLElement;
+    expect(needsPanelFocus(panel, menuItem)).toBe(false);
+    expect(needsPanelFocus(panel, field)).toBe(true);
+    hasFocus.mockReturnValue(true);
+    expect(needsPanelFocus(panel, field)).toBe(false);
+  });
+
+  it("keeps a menu through a WebView focus round trip and dismisses it on real deactivation", () => {
+    const target = new EventTarget();
+    const dismiss = vi.fn();
+    const stop = watchMenuBlur(target, () => false, dismiss, "windows");
+    target.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(12);
+    target.dispatchEvent(new Event("focus"));
+    vi.runAllTimers();
+    expect(dismiss).not.toHaveBeenCalled();
+    target.dispatchEvent(new Event("blur"));
+    vi.runAllTimers();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    target.dispatchEvent(new Event("blur"));
+    stop();
+    vi.runAllTimers();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("still closes the macOS menu immediately on blur", () => {
+    const target = new EventTarget();
+    const dismiss = vi.fn();
+    const stop = watchMenuBlur(target, () => false, dismiss, "macos");
+    target.dispatchEvent(new Event("blur"));
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    stop();
+    target.dispatchEvent(new Event("blur"));
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
 
   it("collapses once after sustained blur even when the browser repeats the event", () => {
     const target = new EventTarget();

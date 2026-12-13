@@ -35,7 +35,7 @@ import { useToasts } from "./useToasts.js";
 import { EmptyState, emptyCopy, NotFoundPage, NotificationStrip, OfflineBanner } from "./states.js";
 import { useNotificationHealth } from "./useNotificationHealth.js";
 import { isTool, PageBoundary, Toolbox, toolLabel } from "./Toolbox.js";
-import { panelVisibility, watchPanelBlur, type PanelRoute as Route } from "./panelVisibility.js";
+import { needsPanelFocus, panelVisibility, watchPanelBlur, type PanelRoute as Route } from "./panelVisibility.js";
 import { isSmartCapture } from "./captureParser.js";
 import { RescheduleDialog } from "./RescheduleDialog.js";
 import { Gauge, Mark, Numeral, TaskRow } from "./components.js";
@@ -920,8 +920,8 @@ export function Panel() {
   return (
     <main className="panel-shell" data-route={route}
       onPointerDownCapture={(event) => {
-        if (native && platform === "windows" &&
-          (event.target as Element).closest("input, textarea, button, select, summary, [role=slider], [contenteditable=true]"))
+        if (native && platform === "windows" && event.target instanceof Element &&
+            needsPanelFocus(event.currentTarget, event.target))
           void focusPanel().catch(error => setError(String(error)));
         if (event.target instanceof Element && !event.target.closest(".quick-row")) quickFocusRevision.current++;
       }}

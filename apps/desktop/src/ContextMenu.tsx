@@ -22,6 +22,8 @@ import { Icon } from "./icons.js";
 import { isCompositionKey } from "./quickAdd.js";
 import { motionTokens } from "./tokens.js";
 import { useReducedMotion } from "./useReducedMotion.js";
+import { watchMenuBlur } from "./panelVisibility.js";
+import { platform } from "./platform.js";
 
 export interface MenuAnchor extends Point {
   /** A keyboard-opened menu focuses its first item; a pointer-opened one leaves focus alone. */
@@ -195,13 +197,14 @@ function ContextMenuSurface({ menu, onDismiss, onExtent }: {
     window.addEventListener("pointerdown", press, true);
     document.addEventListener("scroll", scroll, true);
     window.addEventListener("resize", leave);
-    window.addEventListener("blur", leave);
+    // WebView2 can briefly blur its document between pointerdown and click.
+    const stopBlur = watchMenuBlur(window, () => document.hasFocus(), leave, platform);
     return () => {
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("pointerdown", press, true);
       document.removeEventListener("scroll", scroll, true);
       window.removeEventListener("resize", leave);
-      window.removeEventListener("blur", leave);
+      stopBlur();
     };
   }, [items, present]);
 
