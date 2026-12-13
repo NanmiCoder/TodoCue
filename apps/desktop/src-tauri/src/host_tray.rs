@@ -15,6 +15,24 @@ pub struct TrayState {
     pub next_id: Option<String>,
 }
 
+#[cfg(any(windows, test))]
+pub fn board_state(board: &serde_json::Value) -> TrayState {
+    let Some(remaining) = board
+        .pointer("/today/remaining")
+        .and_then(serde_json::Value::as_u64)
+    else {
+        return TrayState::default();
+    };
+    let next = &board["next"]["next"]["task"];
+    TrayState {
+        online: true,
+        remaining: remaining.min(u32::MAX as u64) as u32,
+        next_id: next["id"].as_str().map(String::from),
+        next_title: next["title"].as_str().map(String::from),
+        ..TrayState::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
     Item {
@@ -63,7 +81,16 @@ pub fn startup_entries(language: &str) -> Vec<Entry> {
     ]
 }
 
-pub fn entries(state: &TrayState, login_enabled: bool) -> Vec<Entry> {
+#[cfg(test)]
+fn entries(state: &TrayState, login_enabled: bool) -> Vec<Entry> {
+    desktop_entries(state, login_enabled, None)
+}
+
+pub fn desktop_entries(
+    state: &TrayState,
+    login_enabled: bool,
+    edge_bar: Option<bool>,
+) -> Vec<Entry> {
     let l = state.language.as_str();
     let mut list = vec![
         item("open", pick(l, "打开面板", "Open panel"), true),
@@ -97,6 +124,14 @@ pub fn entries(state: &TrayState, login_enabled: bool) -> Vec<Entry> {
     ));
     list.push(item("periodic", pick(l, "周期提醒…", "Periodic reminders…"), true));
     list.push(item("reconnect", pick(l, "重新连接", "Reconnect"), true));
+    if let Some(enabled) = edge_bar {
+        list.push(Entry::Item {
+            id: "edge_bar",
+            label: pick(l, "显示边缘浮条", "Show edge bar"),
+            enabled: true,
+            checked: Some(enabled),
+        });
+    }
     list.push(item("settings", pick(l, "设置…", "Settings…"), true));
     list.push(Entry::Item {
         id: "login",
@@ -115,9 +150,9 @@ pub fn tooltip(state: &TrayState) -> String {
         return format!("TodoCue · {}", pick(l, "后台服务未连接", "Runtime offline"));
     }
     if l == "en" {
-        format!("{} left today", state.remaining)
+        format!("TodoCue · {} left today", state.remaining)
     } else {
-        format!("今日剩余 {} 项", state.remaining)
+        format!("TodoCue · 今日剩余 {} 项", state.remaining)
     }
 }
 
@@ -187,6 +222,28 @@ mod tests {
     }
 
     #[test]
+    fn tray_reads_the_board_without_a_webview() {
+        let board = serde_json::json!({
+            "today": {"remaining": 3},
+            "next": {"next": {"task": {"id": "42", "title": "Review"}}}
+        });
+        let current = board_state(&board);
+        assert!(current.online);
+        assert_eq!(current.remaining, 3);
+        assert_eq!(current.next_id.as_deref(), Some("42"));
+        assert_eq!(current.next_title.as_deref(), Some("Review"));
+        assert!(!board_state(&serde_json::Value::Null).online);
+        let empty = board_state(&serde_json::json!({"today": {"remaining": 0}}));
+        assert!(empty.online && empty.next_id.is_none());
+        for enabled in [true, false] {
+            let menu = desktop_entries(&empty, false, Some(enabled));
+            assert!(menu.iter().any(|entry| matches!(entry, Entry::Item {
+                id: "edge_bar", checked: Some(value), ..
+            } if *value == enabled)));
+        }
+    }
+
+    #[test]
     fn online_menu_matches_the_original_status_item() {
         let list = entries(&state(), true);
         assert_eq!(
@@ -226,7 +283,7 @@ mod tests {
         assert!(!ids(&list).contains(&"next"));
         assert_eq!(label(&list, "remaining"), "3 left today");
         assert_eq!(label(&list, "quit"), "Quit TodoCue");
-        assert_eq!(tooltip(&english), "3 left today");
+        assert_eq!(tooltip(&english), "TodoCue · 3 left today");
     }
 
     #[test]

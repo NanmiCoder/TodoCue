@@ -9,6 +9,8 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(windows)]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, RwLock};
 
@@ -19,6 +21,27 @@ pub struct Connection {
     pub token: String,
     pub pid: u32,
     pub started_at: String,
+    #[serde(default)]
+    pub windows_sleeping: bool,
+}
+
+#[cfg(windows)]
+fn sleeping_host(connection: &Connection) -> bool {
+    use windows::Win32::{
+        Foundation::{CloseHandle, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    if !connection.windows_sleeping {
+        return false;
+    }
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, connection.pid) else {
+            return false;
+        };
+        let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        let _ = CloseHandle(process);
+        running
+    }
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -92,6 +115,15 @@ pub fn validate_path(path: &str) -> Result<(), String> {
         "doctor",
         "notifications",
         "export",
+        "desktop",
+        "focus",
+        "planner",
+        "reminder-policy",
+        "protection",
+        "trash",
+        "backups",
+        "inbox",
+        "checklists",
     ];
     if !allowed.contains(
         &path
@@ -163,7 +195,28 @@ impl Runtime {
     }
     pub async fn request(&self, input: Request) -> Result<Value, String> {
         validate_path(&input.path)?;
-        if !["GET", "POST", "PATCH", "DELETE"].contains(&input.method.as_str()) {
+        self.send(input).await
+    }
+    #[cfg(windows)]
+    pub async fn consume_toast(&self, ticket: String) -> Result<(), &'static str> {
+        let _guard = self.bootstrap.lock().await;
+        let result = self
+            .send(Request {
+                method: "POST".into(),
+                path: "/toast-actions".into(),
+                body: Some(json!({ "ticket": ticket })),
+                idempotency_key: None,
+            })
+            .await
+            .map_err(|_| "The reminder service is unavailable")?;
+        match result["status"].as_u64() {
+            Some(200) if result["body"]["ok"] == true => Ok(()),
+            Some(409) => Err("The reminder action has expired"),
+            _ => Err("The reminder action failed"),
+        }
+    }
+    async fn send(&self, input: Request) -> Result<Value, String> {
+        if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&input.method.as_str()) {
             return Err("Unsupported API method".into());
         }
         let connection = self.connection().await?;
@@ -202,7 +255,20 @@ impl Runtime {
         self.status.read().await.clone()
     }
     async fn publish(&self, app: &AppHandle, status: Status) {
-        *self.status.write().await = status.clone();
+        {
+            let mut previous = self.status.write().await;
+            if previous.online == status.online
+                && previous.message == status.message
+                && previous.generation == status.generation
+            {
+                return;
+            }
+            *previous = status.clone();
+        }
+        #[cfg(windows)]
+        if let Some(desktop) = app.try_state::<crate::Desktop>() {
+            desktop.resident.tray_refresh.notify_one();
+        }
         let _ = app.emit("runtime:state", &status);
     }
     async fn stream(&self, app: AppHandle) {
@@ -226,12 +292,17 @@ impl Runtime {
                     continue;
                 }
             };
+            #[cfg(windows)]
+            if sleeping_host(&connection) && self.status.read().await.online {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
             if identity.as_ref() != Some(&connection) {
                 last_seq = 0;
                 identity = Some(connection.clone());
             }
             let generation = format!("{}:{}", connection.pid, connection.started_at);
-            let response = self
+            let request = self
                 .client
                 .get(format!(
                     "{}/v1/events",
@@ -239,11 +310,20 @@ impl Runtime {
                 ))
                 .bearer_auth(&connection.token)
                 .header("Accept", "text/event-stream")
-                .header("Last-Event-ID", last_seq)
-                .send()
-                .await;
+                .header("Last-Event-ID", last_seq);
+            #[cfg(windows)]
+            let request = request.header("X-TodoCue-Desktop", "1");
+            let response = request.send().await;
             if let Ok(response) = response {
                 if response.status().is_success() {
+                    #[cfg(windows)]
+                    if self
+                        .connection()
+                        .await
+                        .is_ok_and(|current| current != connection)
+                    {
+                        continue;
+                    }
                     *self.bootstrap_error.write().await = None;
                     self.publish(
                         &app,
@@ -256,6 +336,13 @@ impl Runtime {
                     .await;
                     let mut stream = response.bytes_stream();
                     let mut parser = SseParser::default();
+                    let mut verify = tokio::time::interval(Duration::from_secs(if cfg!(windows) {
+                        30
+                    } else {
+                        1
+                    }));
+                    verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    verify.tick().await;
                     loop {
                         tokio::select! {
                             bytes = stream.next() => match bytes {
@@ -266,16 +353,28 @@ impl Runtime {
                                             if seq > 0 { last_seq = seq; }
                                         }
                                         let _ = app.emit("runtime:event", event);
+                                        #[cfg(windows)]
+                                        if let Some(desktop) = app.try_state::<crate::Desktop>() {
+                                            desktop.resident.tray_refresh.notify_one();
+                                        }
                                     }
                                 },
                                 _ => break,
                             },
-                            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                            _ = verify.tick() => {
                                 if self.connection().await.ok().as_ref() != Some(&connection) { break; }
                             }
                         }
                     }
                 }
+            }
+            #[cfg(windows)]
+            if self
+                .connection()
+                .await
+                .is_ok_and(|current| sleeping_host(&current) || current != connection)
+            {
+                continue;
             }
             self.publish(
                 &app,
@@ -484,6 +583,7 @@ mod tests {
                 base_url: base_url.into(),
                 token: "a".repeat(32),
                 pid: 1,
+                windows_sleeping: false,
                 started_at: "now".into()
             })
             .is_err());

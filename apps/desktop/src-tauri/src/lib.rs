@@ -1,24 +1,37 @@
 mod apple_sync;
 mod away_tracker;
+mod export;
+mod host_tray;
 mod idle;
 #[cfg(target_os = "macos")]
 mod macos_home;
-mod export;
-mod host_tray;
-mod notch_geometry;
 mod notch_display;
+mod notch_geometry;
+mod outlook;
+mod panel_fade;
 #[cfg(any(target_os = "macos", test))]
 mod panel_geometry;
-mod panel_fade;
 mod platform;
 mod runtime;
+#[cfg(windows)]
+mod selection;
+#[cfg(windows)]
+mod toast_action;
 mod tray_icon;
+mod updates;
+#[cfg(windows)]
+mod windows_edge;
 mod windows_home;
+mod workflow;
 
 use apple_sync::AppleSync;
+use host_tray::TrayState;
+use panel_fade::PanelFade;
 use runtime::{Request, Runtime, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(windows)]
+use std::sync::atomic::AtomicBool;
 use std::{
     path::PathBuf,
     sync::{
@@ -27,11 +40,21 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use host_tray::TrayState;
-use panel_fade::PanelFade;
+#[cfg(not(windows))]
+use tauri::WebviewUrl;
+use tauri::{Emitter, Manager, State, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+fn default_language() -> String {
+    #[cfg(windows)]
+    {
+        if unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff != 4 {
+            return "en".into();
+        }
+    }
+    "zh-CN".into()
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -42,8 +65,13 @@ struct Settings {
     notch_enabled: bool,
     notch_display: Option<notch_display::Selection>,
     notch_placement: notch_display::Placement,
+    #[cfg(windows)]
+    notch_offset: f64,
     quiet_fullscreen: bool,
     shortcut: Option<String>,
+    capture_shortcut: Option<String>,
+    selection_shortcut: Option<String>,
+    command_key: String,
     autostart: bool,
     /// Being away from the computer counts as the break a habit reminder asks for.
     away_counts_as_break: bool,
@@ -51,22 +79,54 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            language: "zh-CN".into(),
+            language: default_language(),
             width: 340.0,
             height: 680.0,
             notch_enabled: true,
             notch_display: None,
             notch_placement: notch_display::Placement::Top,
+            #[cfg(windows)]
+            notch_offset: 0.5,
             quiet_fullscreen: true,
             shortcut: None,
+            capture_shortcut: cfg!(windows).then(|| "Control+Alt+KeyN".into()),
+            selection_shortcut: cfg!(windows).then(|| "Control+Alt+Shift+KeyN".into()),
+            command_key: "k".into(),
             autostart: false,
             away_counts_as_break: true,
         }
     }
 }
 impl Settings {
+    fn shortcuts(&self) -> Result<Vec<Shortcut>, String> {
+        let mut shortcuts = Vec::new();
+        for value in [
+            &self.shortcut,
+            &self.capture_shortcut,
+            &self.selection_shortcut,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let shortcut = value
+                .parse::<Shortcut>()
+                .map_err(|error| error.to_string())?;
+            if shortcuts.contains(&shortcut) {
+                return Err(if self.language == "en" {
+                    "Choose a different shortcut for each action"
+                } else {
+                    "每个操作需要不同的快捷键"
+                }
+                .into());
+            }
+            shortcuts.push(shortcut);
+        }
+        Ok(shortcuts)
+    }
+
     fn validate(&mut self) -> Result<(), String> {
         if !["zh-CN", "en"].contains(&self.language.as_str())
+            || !["k", "j", "l"].contains(&self.command_key.as_str())
             || !self.width.is_finite()
             || !self.height.is_finite()
         {
@@ -74,6 +134,14 @@ impl Settings {
         }
         self.width = self.width.clamp(300.0, 600.0);
         self.height = self.height.clamp(360.0, 10000.0);
+        #[cfg(windows)]
+        {
+            self.notch_offset = if self.notch_offset.is_finite() {
+                self.notch_offset.clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+        }
         Ok(())
     }
 }
@@ -125,6 +193,10 @@ struct NotchMetrics {
 #[derive(Clone, Serialize, PartialEq, Debug)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 enum Target {
+    #[cfg(windows)]
+    Reschedule(String),
+    #[cfg(windows)]
+    Capture(String),
     Task(String),
     Periodic(String),
     NewTask,
@@ -144,6 +216,8 @@ struct Routing {
 }
 struct Desktop {
     home: PathBuf,
+    #[cfg(windows)]
+    resident: Resident,
     settings: Mutex<Settings>,
     notch: Mutex<NotchState>,
     routing: Mutex<Routing>,
@@ -156,6 +230,7 @@ struct Desktop {
     menu_slot: Mutex<Option<MenuSlot>>,
     /// Host-loop ticks left in which the band looks for its menu bar place on every tick; set when
     /// TodoCue's own menu bar icon changes width, which moves the icons beside the band.
+    #[cfg(not(windows))]
     menu_refresh: AtomicU64,
 }
 /// Where the band sits in a display's menu bar (its left edge in points, `None`: below the menu
@@ -195,14 +270,16 @@ fn parse_target(argument: &str) -> Option<Target> {
     }
 }
 fn route_target(app: &tauri::AppHandle, target: Target) {
-    let focus_input = matches!(
-        target,
+    let focus_input = match &target {
+        #[cfg(windows)]
+        Target::Capture(_) | Target::Reschedule(_) => true,
         Target::NewTask
-            | Target::NewPeriodic
-            | Target::Settings
-            | Target::TaskEdit(_)
-            | Target::TaskDelete(_)
-    );
+        | Target::NewPeriodic
+        | Target::Settings
+        | Target::TaskEdit(_)
+        | Target::TaskDelete(_) => true,
+        _ => false,
+    };
     let desktop = app.state::<Desktop>();
     let mut routing = desktop.routing.lock().unwrap();
     if routing.ready {
@@ -272,7 +349,7 @@ async fn apple_sync_command(
 }
 #[tauri::command]
 fn settings_load(app: tauri::AppHandle, desktop: State<'_, Desktop>) -> Option<Settings> {
-    if !desktop.home.join("desktop-preview-settings.json").exists() {
+    if !cfg!(windows) && !desktop.home.join("desktop-preview-settings.json").exists() {
         return None;
     }
     let mut settings = desktop.settings.lock().unwrap().clone();
@@ -306,10 +383,9 @@ fn settings_save(
     mut settings: Settings,
 ) -> Result<(), String> {
     settings.validate()?;
-    if let Some(value) = &settings.shortcut {
-        value.parse::<Shortcut>().map_err(|e| e.to_string())?;
-    }
+    let next = settings.shortcuts()?;
     let mut current = desktop.settings.lock().unwrap();
+    let previous = current.shortcuts().unwrap_or_default();
     std::fs::create_dir_all(&desktop.home).map_err(|e| e.to_string())?;
     let path = desktop.home.join("desktop-preview-settings.json");
     let temporary = path.with_extension("tmp");
@@ -318,15 +394,19 @@ fn settings_save(
         serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let changed_shortcut = settings.shortcut != current.shortcut;
+    let mut registered: Vec<Shortcut> = Vec::new();
+    #[cfg(windows)]
+    let changed_surface = settings.notch_enabled != current.notch_enabled;
     let language_changed = settings.language != current.language;
-    if changed_shortcut {
-        if let Some(value) = &settings.shortcut {
-            if let Err(error) = app.global_shortcut().register(value.as_str()) {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(error.to_string());
+    for shortcut in next.iter().filter(|shortcut| !previous.contains(shortcut)) {
+        if let Err(error) = app.global_shortcut().register(*shortcut) {
+            for added in registered {
+                let _ = app.global_shortcut().unregister(added);
             }
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error.to_string());
         }
+        registered.push(*shortcut);
     }
     let startup = app.autolaunch().is_enabled().unwrap_or(false);
     let changed_startup = settings.autostart != startup;
@@ -338,20 +418,19 @@ fn settings_save(
     })();
     if let Err(error) = result {
         let _ = std::fs::remove_file(&temporary);
-        if changed_shortcut {
-            if let Some(value) = &settings.shortcut {
-                let _ = app.global_shortcut().unregister(value.as_str());
-            }
+        for added in registered {
+            let _ = app.global_shortcut().unregister(added);
         }
         if changed_startup {
             let _ = set_autostart(&app, &desktop.home, startup);
         }
         return Err(error);
     }
-    if changed_shortcut {
-        if let Some(value) = &current.shortcut {
-            let _ = app.global_shortcut().unregister(value.as_str());
-        }
+    for shortcut in previous
+        .into_iter()
+        .filter(|shortcut| !next.contains(shortcut))
+    {
+        let _ = app.global_shortcut().unregister(shortcut);
     }
     *current = settings.clone();
     drop(current);
@@ -364,6 +443,11 @@ fn settings_save(
     if let Some(panel) = app.get_webview_window("panel") {
         fit_panel(&panel, &settings, false)?;
     }
+    #[cfg(windows)]
+    if changed_surface {
+        refresh_tray(&app);
+    }
+    #[cfg(not(windows))]
     if let Some(notch) = app.get_webview_window("notch") {
         let _ = position_notch(&notch);
         if settings.notch_enabled && !(settings.quiet_fullscreen && platform::fullscreen(&notch)) {
@@ -372,6 +456,8 @@ fn settings_save(
             notch.hide().map_err(|e| e.to_string())?;
         }
     }
+    #[cfg(windows)]
+    windows_edge::configure(&app, &settings);
     app.emit("settings:changed", settings)
         .map_err(|e| e.to_string())
 }
@@ -507,6 +593,9 @@ fn panel_showing(app: &tauri::AppHandle) -> bool {
 }
 /// The notch needs to know: it does not open its quick look on hover while the panel is up.
 fn announce_panel(app: &tauri::AppHandle, visible: bool) {
+    #[cfg(windows)]
+    windows_edge::panel(app, visible);
+    #[cfg(not(windows))]
     let _ = app.emit_to("notch", "panel:visibility", json!({ "visible": visible }));
 }
 #[tauri::command]
@@ -515,7 +604,6 @@ fn panel_visible(app: tauri::AppHandle) -> bool {
 }
 /// Set the panel's opacity, on the main thread, for generation `generation` only.
 fn panel_alpha(window: &WebviewWindow, fade: &PanelFade, generation: u64, alpha: f64) {
-    // Only macOS fades the window itself; Windows fades the page.
     if !cfg!(target_os = "macos") {
         return;
     }
@@ -524,12 +612,113 @@ fn panel_alpha(window: &WebviewWindow, fade: &PanelFade, generation: u64, alpha:
         platform::set_alpha_now(&target, alpha)
     }));
 }
+#[cfg(windows)]
+#[derive(Default)]
+struct Resident {
+    creating: AtomicBool,
+    reading_selection: AtomicBool,
+    releasable: AtomicBool,
+    show_titles: AtomicBool,
+    focus_running: AtomicBool,
+    tray_refresh: tokio::sync::Notify,
+}
+
+#[tauri::command]
+fn panel_idle(window: WebviewWindow, desktop: State<'_, Desktop>, releasable: bool) {
+    #[cfg(windows)]
+    if window.label() == "panel" {
+        desktop
+            .resident
+            .releasable
+            .store(releasable, Ordering::SeqCst);
+    }
+    #[cfg(not(windows))]
+    let _ = (window, desktop, releasable);
+}
+
+#[cfg(windows)]
+fn create_panel(app: &tauri::AppHandle) -> Result<(), String> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "panel")
+        .ok_or("Missing panel configuration")?;
+    let panel = WebviewWindowBuilder::from_config(app, config)
+        .and_then(|builder| builder.build())
+        .map_err(|error| error.to_string())?;
+    platform::glass(&panel)?;
+    platform::panel_spaces(&panel)
+}
+
+#[cfg(windows)]
+fn release_hidden_panel(app: tauri::AppHandle, generation: u64) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let fade = app.state::<Desktop>().panel_fade.clone();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(fade.guarded(generation, move || {
+            let desktop = handle.state::<Desktop>();
+            let Some(panel) = handle.get_webview_window("panel") else {
+                return;
+            };
+            if !desktop.resident.releasable.load(Ordering::SeqCst)
+                || panel.is_visible().ok() != Some(false)
+            {
+                return;
+            }
+            {
+                let mut routing = desktop.routing.lock().unwrap();
+                if !routing.ready || routing.pending.is_some() {
+                    return;
+                }
+                routing.ready = false;
+            }
+            if panel.destroy().is_ok() {
+                desktop.resident.releasable.store(false, Ordering::SeqCst);
+                *desktop.fitted_panel.lock().unwrap() = None;
+            } else {
+                desktop.routing.lock().unwrap().ready = true;
+            }
+        }));
+    });
+}
+
+fn show_focused_panel(window: &WebviewWindow) -> Result<(), String> {
+    platform::allow_activation(window)?;
+    window
+        .set_focusable(true)
+        .map_err(|error| error.to_string())?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    window
+        .as_ref()
+        .set_focus()
+        .map_err(|error| error.to_string())
+}
+
 fn panel_present(
     app: tauri::AppHandle,
     desktop: State<'_, Desktop>,
     focus_input: bool,
 ) -> Result<(), String> {
     let _ = app.emit_to("notch", "notch:collapse", ());
+    #[cfg(windows)]
+    if desktop.resident.creating.load(Ordering::SeqCst) || app.get_webview_window("panel").is_none()
+    {
+        if !desktop.resident.creating.swap(true, Ordering::SeqCst) {
+            tauri::async_runtime::spawn_blocking(move || {
+                let desktop = app.state::<Desktop>();
+                let result = create_panel(&app);
+                desktop.resident.creating.store(false, Ordering::SeqCst);
+                if let Err(error) = result.and_then(|_| panel_present(app.clone(), desktop, true)) {
+                    eprintln!("Cannot open TodoCue: {error}");
+                }
+            });
+        }
+        return Ok(());
+    }
     let window = app.get_webview_window("panel").ok_or("Panel unavailable")?;
     let fade = desktop.panel_fade.clone();
     // Showing cancels a fade-out that is still running.
@@ -552,13 +741,8 @@ fn panel_present(
             // An unfinished fade in or out must not leave the window translucent.
             panel_alpha(&window, &fade, generation, 1.0);
         }
-        if focus_input {
-            platform::allow_activation(&window)?;
-            window.set_focusable(true).map_err(|e| e.to_string())?;
-            window.show().map_err(|e| e.to_string())?;
-            window.set_focus().map_err(|e| e.to_string())?;
-            window.as_ref().set_focus().map_err(|e| e.to_string())?;
-            Ok(())
+        if cfg!(windows) || focus_input {
+            show_focused_panel(&window)
         } else {
             platform::show_without_activation(&window)
         }
@@ -593,10 +777,11 @@ fn panel_present(
     }
     Ok(())
 }
-/// Hide the panel the way the original does: a short fade (a window fade on macOS, a page fade on
-/// Windows, where the WebView2 window cannot be layered), then ordering out. Showing again during
-/// the fade cancels it, even a step that is already waiting for the main thread.
-fn panel_hide_animated(app: &tauri::AppHandle) {
+fn hide_panel(app: &tauri::AppHandle) {
+    hide_panel_with_preview(app, false);
+}
+
+fn hide_panel_with_preview(app: &tauri::AppHandle, preview: bool) {
     let Some(window) = app.get_webview_window("panel") else {
         return;
     };
@@ -604,16 +789,25 @@ fn panel_hide_animated(app: &tauri::AppHandle) {
     if !window.is_visible().unwrap_or(false) {
         return;
     }
-    let reduced = platform::reduce_motion();
-    let Some(generation) = fade.start_hide(!reduced) else {
+    let animated = cfg!(target_os = "macos") && !preview && !platform::reduce_motion();
+    let Some(generation) = fade.start_hide(animated) else {
         return;
     };
-    announce_panel(app, false);
-    if reduced {
-        let _ = window.hide();
+    if !animated {
+        if window.hide().is_err() {
+            return;
+        }
+        announce_panel(app, false);
+        #[cfg(windows)]
+        {
+            release_hidden_panel(app.clone(), generation);
+            if preview {
+                windows_edge::preview(app);
+            }
+        }
         return;
     }
-    let _ = app.emit_to("panel", "panel:hiding", ());
+    announce_panel(app, false);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let start = Instant::now();
@@ -640,14 +834,37 @@ fn panel_hide_animated(app: &tauri::AppHandle) {
 }
 fn panel_toggle(app: &tauri::AppHandle) {
     if panel_showing(app) {
-        panel_hide_animated(app);
+        hide_panel(app);
     } else {
-        let _ = panel_present(app.clone(), app.state::<Desktop>(), false);
+        let _ = panel_present(app.clone(), app.state::<Desktop>(), cfg!(windows));
     }
 }
 #[tauri::command]
-fn panel_hide(app: tauri::AppHandle) -> Result<(), String> {
-    panel_hide_animated(&app);
+fn panel_hide(window: WebviewWindow, automatic: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    if automatic && (window.label() != "panel" || !platform::panel_lost_focus(&window)?) {
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    let _ = automatic;
+    hide_panel(window.app_handle());
+    Ok(())
+}
+#[tauri::command]
+fn preview_edge(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "panel" || !cfg!(windows) {
+        return Err("Edge preview unavailable".into());
+    }
+    if !window
+        .state::<Desktop>()
+        .settings
+        .lock()
+        .unwrap()
+        .notch_enabled
+    {
+        return Err("Edge bar disabled".into());
+    }
+    hide_panel_with_preview(window.app_handle(), true);
     Ok(())
 }
 #[tauri::command]
@@ -998,6 +1215,7 @@ fn menu_bar_center(window: &WebviewWindow, display: &notch_display::Display) -> 
 }
 
 /// Menu bar icons come and go: look for the collapsed band's place again. True when it moved.
+#[cfg(not(windows))]
 fn refresh_menu_slot(window: &WebviewWindow) -> bool {
     let Ok(Some(display)) = target_display(window) else {
         return false;
@@ -1061,6 +1279,13 @@ fn notch_displays(window: WebviewWindow) -> Result<Vec<notch_display::Display>, 
 
 #[tauri::command]
 fn notch_metrics(window: WebviewWindow) -> Result<NotchMetrics, String> {
+    if cfg!(windows) {
+        return Ok(NotchMetrics {
+            band_height: 26.0,
+            compact_width: 88.0,
+            housing_width: 0.0,
+        });
+    }
     let (camera_width, camera_height, menu_height) = target_display(&window)?
         .map_or((0.0, 0.0, 0.0), |display| (display.camera_width, display.camera_height, display.menu_height));
     let placement = window.state::<Desktop>().settings.lock().unwrap().notch_placement.clone();
@@ -1201,13 +1426,23 @@ fn refresh_tray(app: &tauri::AppHandle) {
     };
     let desktop = app.state::<Desktop>();
     let state = desktop.tray.lock().unwrap().clone();
-    let language = desktop.settings.lock().unwrap().language.clone();
+    #[cfg(windows)]
+    let state = state.map(|mut entry| {
+        if !desktop.resident.show_titles.load(Ordering::Acquire) {
+            entry.next_title = None;
+        }
+        entry
+    });
+    let settings = desktop.settings.lock().unwrap().clone();
+    let language = settings.language;
     // The saved language wins over the one in the last push, which can be a moment behind it.
     let state = state.map(|state| TrayState { language: language.clone(), ..state });
     let entries = match &state {
-        Some(state) => {
-            host_tray::entries(state, app.autolaunch().is_enabled().unwrap_or(false))
-        }
+        Some(state) => host_tray::desktop_entries(
+            state,
+            app.autolaunch().is_enabled().unwrap_or(false),
+            cfg!(windows).then_some(settings.notch_enabled),
+        ),
         None => host_tray::startup_entries(&language),
     };
     if let Ok(menu) = tray_menu(app, &entries) {
@@ -1227,6 +1462,15 @@ fn refresh_tray(app: &tauri::AppHandle) {
 
 #[tauri::command]
 fn tray_update(app: tauri::AppHandle, desktop: State<'_, Desktop>, state: TrayState) {
+    #[cfg(windows)]
+    let state = if desktop.resident.show_titles.load(Ordering::Acquire) {
+        state
+    } else {
+        TrayState {
+            next_title: None,
+            ..state
+        }
+    };
     {
         let mut current = desktop.tray.lock().unwrap();
         if current.as_ref() == Some(&state) {
@@ -1237,10 +1481,94 @@ fn tray_update(app: tauri::AppHandle, desktop: State<'_, Desktop>, state: TraySt
     refresh_tray(&app);
 }
 
+#[cfg(windows)]
+async fn watch_tray(app: tauri::AppHandle, runtime: Arc<Runtime>) {
+    use tauri::Listener;
+    let session_started = windows_edge::now_ms();
+    let desktop = app.state::<Desktop>();
+    let pending = Arc::new(Mutex::new(None));
+    let incoming = pending.clone();
+    app.listen("runtime:event", move |event| {
+        if let Ok(value) = serde_json::from_str::<Value>(event.payload()) {
+            if value["type"] == "reminder.fired" {
+                *incoming.lock().unwrap() = Some(value);
+            }
+        }
+    });
+    let mut failures = 0;
+    let mut last_reminder = None;
+    loop {
+        let status = runtime.subscribe(app.clone()).await;
+        let event = pending.lock().unwrap().take();
+        let fresh = event.is_some();
+        if fresh {
+            last_reminder = event;
+        }
+        let mut state = TrayState::default();
+        let mut snapshot = None;
+        if status.online {
+            let read = |path: &str| {
+                runtime.request(Request {
+                    method: "GET".into(),
+                    path: path.to_owned(),
+                    body: None,
+                    idempotency_key: None,
+                })
+            };
+            let (board, mode) = tokio::join!(read("/board"), read("/desktop/state"));
+            if let Ok(board) = board {
+                let board = &board["body"];
+                state = host_tray::board_state(board);
+                if let Ok(mode) = mode {
+                    let focus = &mode["body"]["focus"];
+                    desktop.resident.focus_running.store(
+                        focus["paused"] == false && focus["autoPause"] == true,
+                        Ordering::Release,
+                    );
+                    snapshot = windows_edge::read(
+                        board,
+                        &mode["body"],
+                        last_reminder.as_ref(),
+                        fresh,
+                        session_started,
+                    );
+                }
+            }
+        }
+        state.language = desktop.settings.lock().unwrap().language.clone();
+        let retry = status.online && (!state.online || snapshot.is_none());
+        if fresh && snapshot.is_none() {
+            let mut waiting = pending.lock().unwrap();
+            if waiting.is_none() {
+                *waiting = last_reminder.take();
+            }
+        }
+        let show_titles = snapshot.as_ref().is_some_and(|data| !data.privacy());
+        desktop
+            .resident
+            .show_titles
+            .store(show_titles, Ordering::Release);
+        windows_edge::publish(&app, snapshot);
+        tray_update(app.clone(), app.state::<Desktop>(), state);
+        let changed = desktop.resident.tray_refresh.notified();
+        if retry && failures < 3 {
+            failures += 1;
+            let delay = Duration::from_secs(3u64.pow(failures));
+            if tokio::time::timeout(delay, changed).await.is_err() {
+                continue;
+            }
+        } else {
+            changed.await;
+        };
+        failures = 0;
+        tokio::time::sleep(Duration::from_millis(180)).await;
+    }
+}
+
 fn tray_menu_event(app: &tauri::AppHandle, id: &str) {
     match id {
         "open" => {
-            let _ = panel_present(app.clone(), app.state::<Desktop>(), false);
+            let _ = panel_present(app.clone(), app.state::<Desktop>(), cfg!(windows));
         }
         "next" => {
             let next = app
@@ -1259,7 +1587,27 @@ fn tray_menu_event(app: &tauri::AppHandle, id: &str) {
         "periodic" => route_target(app, Target::PeriodicList),
         "settings" => route_target(app, Target::Settings),
         "reconnect" => {
+            #[cfg(windows)]
+            {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = runtime_reconnect(handle.clone(), handle.state::<Arc<Runtime>>()).await;
+                    handle.state::<Desktop>().resident.tray_refresh.notify_one();
+                });
+            }
+            #[cfg(not(windows))]
             let _ = app.emit("tray:reconnect", ());
+        }
+        #[cfg(windows)]
+        "edge_bar" => {
+            let desktop = app.state::<Desktop>();
+            let mut next = desktop.settings.lock().unwrap().clone();
+            next.autostart = app.autolaunch().is_enabled().unwrap_or(next.autostart);
+            next.notch_enabled = !next.notch_enabled;
+            if let Err(error) = settings_save(app.clone(), desktop, next) {
+                eprintln!("Could not switch desktop mode: {error}");
+                refresh_tray(app);
+            }
         }
         "login" => {
             let desktop = app.state::<Desktop>();
@@ -1334,13 +1682,11 @@ fn away_request(minutes: u32) -> Request {
         idempotency_key: None,
     }
 }
-/// Polls the system idle time; when the user comes back after a long enough absence, the runtime
-/// is told so a habit reminder counts it as the break it asks for. Does nothing where the
-/// platform has no idle reading, or while `awayCountsAsBreak` is off. Failures are ignored: the
-/// next absence reports again.
 fn spawn_away_watcher(handle: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut tracker = away_tracker::AwayTracker::default();
+        #[cfg(windows)]
+        let mut focus = idle::FocusAbsence::default();
         loop {
             std::thread::sleep(Duration::from_secs(away_tracker::POLL_INTERVAL_SECS));
             let enabled = handle
@@ -1351,7 +1697,34 @@ fn spawn_away_watcher(handle: tauri::AppHandle) {
             let wall = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs());
-            let Some(idle) = idle::idle_seconds().filter(|_| enabled) else {
+            let reading = idle::idle_seconds();
+            #[cfg(windows)]
+            {
+                let running = handle
+                    .state::<Desktop>()
+                    .resident
+                    .focus_running
+                    .load(Ordering::Acquire);
+                if let Some(seconds) = focus.observe(
+                    running,
+                    wall,
+                    reading.unwrap_or(0),
+                    running && idle::locked(),
+                ) {
+                    let runtime = handle.state::<Arc<Runtime>>().inner().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = runtime
+                            .request(Request {
+                                method: "POST".into(),
+                                path: "/focus/away".into(),
+                                body: Some(json!({ "seconds": seconds })),
+                                idempotency_key: None,
+                            })
+                            .await;
+                    });
+                }
+            }
+            let Some(idle) = reading.filter(|_| enabled) else {
                 tracker.reset();
                 continue;
             };
@@ -1364,13 +1737,273 @@ fn spawn_away_watcher(handle: tauri::AppHandle) {
         }
     });
 }
+#[cfg(not(windows))]
+fn start_notch(
+    app: &tauri::AppHandle,
+    settings: &Settings,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let notch = WebviewWindowBuilder::new(
+        app,
+        "notch",
+        WebviewUrl::App("index.html?surface=notch".into()),
+    )
+    .title("TodoCue Notch")
+    .inner_size(notch_geometry::DEFAULT_NOTCH_WIDTH, 32.0)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .focused(false)
+    .focusable(false)
+    .accept_first_mouse(true)
+    .visible(false)
+    .build()?;
+    platform::notch_level(&notch).map_err(std::io::Error::other)?;
+    let metrics = notch_metrics(notch.clone()).map_err(std::io::Error::other)?;
+    notch.set_size(tauri::LogicalSize::new(
+        metrics.compact_width,
+        metrics.band_height,
+    ))?;
+    position_notch(&notch).map_err(std::io::Error::other)?;
+    platform::configure(&notch, false, metrics.compact_width, metrics.band_height)
+        .map_err(std::io::Error::other)?;
+    if settings.notch_enabled
+        && !(cfg!(windows) && settings.quiet_fullscreen && platform::fullscreen(&notch))
+    {
+        notch.show()?;
+    }
+    platform::monitor_notch_clicks(app).map_err(std::io::Error::other)?;
+    let handle = app.clone();
+    // Native pointer polling keeps screen-following independent of WebView focus.
+    std::thread::spawn(move || {
+        let mut other_since: Option<Instant> = None;
+        let mut layout = String::new();
+        let mut band_height = 0.0;
+        let mut last_metrics = None;
+        // The host reports whether the pointer is on the notch, as a fallback for a
+        // WebView that gets no mouse events while the app is inactive. Switch it off with
+        // TODOCUE_NOTCH_POINTER=0; the renderer then relies on DOM hover alone.
+        let report_pointer = std::env::var("TODOCUE_NOTCH_POINTER").map_or(true, |v| v != "0");
+        let mut pointer_inside: Option<bool> = None;
+        let mut tick = 0_u32;
+        let mut fullscreen_now = false;
+        let mut cached_monitors = Vec::new();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            tick = tick.wrapping_add(1);
+            let Some(window) = handle.get_webview_window("notch") else {
+                break;
+            };
+            let desktop = handle.state::<Desktop>();
+            let state = desktop.notch.lock().unwrap().clone();
+            let settings = desktop.settings.lock().unwrap().clone();
+            let mut layout_changed = false;
+            if !cfg!(windows) || tick % 15 == 1 || cached_monitors.is_empty() {
+                if let Ok(metrics) = notch_metrics(window.clone()) {
+                    if last_metrics.as_ref() != Some(&metrics) {
+                        band_height = metrics.band_height;
+                        last_metrics = Some(metrics.clone());
+                        let _ = handle.emit_to("notch", "notch:metrics", metrics);
+                    }
+                }
+                let Ok(monitors) = window.available_monitors() else {
+                    continue;
+                };
+                cached_monitors = monitors;
+                let current_layout = format!(
+                    "{:?}:{:?}:{:?}",
+                    cached_monitors, settings.notch_display, settings.notch_placement
+                );
+                layout_changed = current_layout != layout;
+                if layout_changed {
+                    let width = if state.expanded || state.stack {
+                        state.width.max(128.0)
+                    } else {
+                        last_metrics
+                            .as_ref()
+                            .map_or(notch_geometry::DEFAULT_NOTCH_WIDTH, |metrics| {
+                                metrics.compact_width
+                            })
+                    };
+                    let height = if state.expanded || state.stack {
+                        state.height.max(band_height)
+                    } else {
+                        band_height.max(18.0)
+                    };
+                    let _ = window.set_size(tauri::LogicalSize::new(width, height));
+                    let _ = platform::configure(&window, state.keyboard, width, height);
+                    // Screens moved or the setting changed: a stored menu bar place is stale.
+                    *desktop.menu_slot.lock().unwrap() = None;
+                    // A placement made from a cached screen read is provisional: keep trying.
+                    if position_notch(&window).is_ok() && !platform::display_details_stale() {
+                        layout = current_layout;
+                    }
+                    if let Some(panel) = handle.get_webview_window("panel") {
+                        if panel.is_visible().unwrap_or(false) {
+                            let _ = fit_panel(&panel, &settings, false);
+                        }
+                    }
+                }
+            }
+            // Fullscreen detection reads the window list: twice a second is plenty.
+            if tick % 5 == 1 || layout_changed {
+                fullscreen_now = settings.quiet_fullscreen && platform::fullscreen(&window);
+            }
+            let should_show = settings.notch_enabled && !fullscreen_now;
+            if window.is_visible().ok() != Some(should_show) {
+                if should_show {
+                    let _ = window.show();
+                } else {
+                    release_turn(&desktop.notch);
+                    let _ = window.set_focusable(false);
+                    let _ = window.hide();
+                }
+            }
+            // Panel layout must recover even when the optional notch is hidden.
+            if !should_show {
+                pointer_inside = None;
+            }
+            if !settings.notch_enabled {
+                continue;
+            }
+            // Menu bar icons that come, go or change width move the collapsed band: twice a
+            // second, and on every tick for a moment after TodoCue's own icon changed.
+            // Only a band that has finished shrinking moves, so a closing card never hops.
+            let quick = desktop.menu_refresh.load(Ordering::SeqCst) > 0;
+            let at_rest = !cfg!(windows)
+                && last_metrics.as_ref().is_none_or(|metrics| {
+                    window
+                        .inner_size()
+                        .ok()
+                        .zip(window.scale_factor().ok())
+                        .is_some_and(|(size, scale)| {
+                            let size = size.to_logical::<f64>(scale);
+                            (size.width - metrics.compact_width).abs() <= 1.0
+                                && (size.height - metrics.band_height).abs() <= 1.0
+                        })
+                });
+            if should_show
+                && at_rest
+                && !(state.expanded || state.stack)
+                && (tick % 5 == 1 || quick)
+            {
+                if quick {
+                    desktop.menu_refresh.fetch_sub(1, Ordering::SeqCst);
+                }
+                if refresh_menu_slot(&window) {
+                    let _ = position_notch(&window);
+                }
+            }
+            if tick % 5 == 3 {
+                platform::follow_virtual_desktop(&window);
+            }
+            let cursor_scale = pointer_scale(&window);
+            if report_pointer && should_show {
+                if let (Ok(cursor), Ok(origin), Ok(size), Ok(window_scale)) = (
+                    window.cursor_position(),
+                    window.outer_position(),
+                    window.outer_size(),
+                    window.scale_factor(),
+                ) {
+                    let inside = notch_geometry::pointer_in_window(
+                        (cursor.x, cursor.y),
+                        cursor_scale,
+                        (origin.x as f64, origin.y as f64),
+                        (size.width as f64, size.height as f64),
+                        window_scale,
+                        PER_SCREEN_SCALE,
+                    );
+                    if pointer_inside != Some(inside) {
+                        pointer_inside = Some(inside);
+                        let _ =
+                            handle.emit_to("notch", "notch:pointer", json!({ "inside": inside }));
+                    }
+                }
+            }
+            if (state.expanded && should_show)
+                || settings.notch_display.is_some()
+                || cached_monitors.len() <= 1
+            {
+                other_since = None;
+                continue;
+            }
+            let Ok(pointer) = window.cursor_position() else {
+                continue;
+            };
+            let target = cached_monitors
+                .iter()
+                .find(|monitor| pointer_on_monitor(pointer, cursor_scale, monitor));
+            if let Some(monitor) = target {
+                if window
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|current| current.position() == monitor.position())
+                {
+                    other_since = None;
+                    continue;
+                }
+                if state.stack
+                    && other_since.get_or_insert_with(Instant::now).elapsed()
+                        < Duration::from_millis(1500)
+                {
+                    continue;
+                }
+                other_since = None;
+                if let Ok(displays) = notch_display::list(&window) {
+                    if let Some(display) = displays
+                        .iter()
+                        .find(|d| d.monitor.position() == monitor.position())
+                    {
+                        let _ = position_notch_on(&window, display);
+                        // The new display may be in fullscreen; do not reuse the previous screen's result.
+                        fullscreen_now = settings.quiet_fullscreen && platform::fullscreen(&window);
+                        if fullscreen_now {
+                            let _ = window.hide();
+                        }
+                    }
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(windows)]
+fn dispatch_toast(app: &tauri::AppHandle, argument: &str) {
+    let Some(runtime) = app.try_state::<Arc<Runtime>>() else {
+        return;
+    };
+    let Some(ticket) = toast_action::parse(argument, &runtime.home) else {
+        return;
+    };
+    let runtime = runtime.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(message) = runtime.consume_toast(ticket).await {
+            eprintln!("{message}");
+        }
+    });
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     let launch_home = home();
+    #[cfg(not(windows))]
     let startup_name = "TodoCue".to_string();
     #[cfg(windows)]
     let (context, launch_home, startup_name) = {
         let mut context = context;
+        if std::env::args().any(|argument| argument.starts_with("todocue://toast/"))
+            || (std::env::args().any(|argument| argument == "--background")
+                && !std::env::args().any(|argument| parse_target(&argument).is_some()))
+        {
+            for window in &mut context.config_mut().app.windows {
+                if window.label == "panel" {
+                    window.create = false;
+                }
+            }
+        }
         let result = (|| -> Result<PathBuf, String> {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let root = exe
@@ -1421,15 +2054,61 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
+                    #[cfg(windows)]
+                    {
+                        let desktop = app.state::<Desktop>();
+                        let settings = desktop.settings.lock().unwrap().clone();
+                        let matches = |value: Option<String>| {
+                            value.and_then(|key| key.parse::<Shortcut>().ok()).as_ref()
+                                == Some(shortcut)
+                        };
+                        if matches(settings.capture_shortcut) {
+                            route_target(app, Target::Capture(String::new()));
+                            return;
+                        }
+                        if matches(settings.selection_shortcut) {
+                            if desktop
+                                .resident
+                                .reading_selection
+                                .swap(true, Ordering::AcqRel)
+                            {
+                                return;
+                            }
+                            let handle = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let read = tauri::async_runtime::spawn_blocking(selection::text);
+                                let selected =
+                                    tokio::time::timeout(Duration::from_millis(800), read)
+                                        .await
+                                        .ok()
+                                        .and_then(Result::ok)
+                                        .unwrap_or_default();
+                                handle
+                                    .state::<Desktop>()
+                                    .resident
+                                    .reading_selection
+                                    .store(false, Ordering::Release);
+                                route_target(&handle, Target::Capture(selected));
+                            });
+                            return;
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    let _ = shortcut;
                     panel_toggle(app);
                 })
                 .build(),
         )
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            #[cfg(windows)]
+            if let Some(argument) = args.iter().find(|arg| arg.starts_with("todocue://toast/")) {
+                dispatch_toast(app, argument);
+                return;
+            }
             let target = args
                 .iter()
                 .find_map(|arg| parse_target(arg))
@@ -1438,6 +2117,10 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             runtime_request,
+            workflow::open_workflow_target,
+            updates::check_for_updates,
+            updates::open_release_page,
+            outlook::save_outlook_calendar,
             runtime_subscribe,
             runtime_reconnect,
             apple_sync_status,
@@ -1445,8 +2128,10 @@ pub fn run() {
             settings_load,
             settings_save,
             panel_show,
+            panel_idle,
             panel_focus,
             panel_hide,
+            preview_edge,
             panel_drag,
             panel_resize_macos,
             reveal_task,
@@ -1477,7 +2162,7 @@ pub fn run() {
                     }
                 }
             }
-            let settings = std::fs::read(home.join("desktop-preview-settings.json"))
+            let mut settings = std::fs::read(home.join("desktop-preview-settings.json"))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
                 .and_then(|mut settings| {
@@ -1485,6 +2170,18 @@ pub fn run() {
                     Some(settings)
                 })
                 .unwrap_or_default();
+            for value in [
+                &mut settings.shortcut,
+                &mut settings.capture_shortcut,
+                &mut settings.selection_shortcut,
+            ] {
+                if let Some(key) = value.as_deref() {
+                    if let Err(error) = app.global_shortcut().register(key) {
+                        eprintln!("Global shortcut unavailable: {error}");
+                        *value = None;
+                    }
+                }
+            }
             app.manage(Arc::new(Runtime::new(home.clone())));
             let apple_sync = Arc::new(AppleSync::default());
             #[cfg(target_os = "macos")]
@@ -1503,6 +2200,8 @@ pub fn run() {
             let target = std::env::args().find_map(|arg| parse_target(&arg));
             app.manage(Desktop {
                 home,
+                #[cfg(windows)]
+                resident: Resident::default(),
                 settings: Mutex::new(settings.clone()),
                 notch: Mutex::new(NotchState::default()),
                 routing: Mutex::new(Routing {
@@ -1515,13 +2214,9 @@ pub fn run() {
                 fitted_panel: Mutex::new(None),
                 tray: Mutex::new(None),
                 menu_slot: Mutex::new(None),
+                #[cfg(not(windows))]
                 menu_refresh: AtomicU64::new(0),
             });
-            if let Some(shortcut) = &settings.shortcut {
-                if let Err(error) = app.global_shortcut().register(shortcut.as_str()) {
-                    eprintln!("Global shortcut unavailable: {error}");
-                }
-            }
             #[cfg(any(windows, target_os = "macos"))]
             {
                 let resources = app.path().resource_dir()?;
@@ -1531,198 +2226,38 @@ pub fn run() {
                     if let Err(error) = runtime.ensure_started(&handle, resources).await {
                         eprintln!("Runtime bootstrap failed: {error}");
                     }
+                    #[cfg(windows)]
+                    if let Some(argument) =
+                        std::env::args().find(|arg| arg.starts_with("todocue://toast/"))
+                    {
+                        dispatch_toast(&handle, &argument);
+                    }
                 });
             }
-            let panel = app.get_webview_window("panel").unwrap();
-            platform::glass(&panel).map_err(std::io::Error::other)?;
-            platform::panel_spaces(&panel).map_err(std::io::Error::other)?;
             #[cfg(target_os = "macos")]
             install_edit_menu(app, &settings.language)?;
-            fit_panel(&panel, &settings, true).map_err(std::io::Error::other)?;
-            if !std::env::args().any(|arg| arg == "--background") {
-                platform::show_without_activation(&panel).map_err(std::io::Error::other)?;
+            if let Some(panel) = app.get_webview_window("panel") {
+                platform::glass(&panel).map_err(std::io::Error::other)?;
+                platform::panel_spaces(&panel).map_err(std::io::Error::other)?;
+                fit_panel(&panel, &settings, true).map_err(std::io::Error::other)?;
+                if cfg!(windows) {
+                    show_focused_panel(&panel).map_err(std::io::Error::other)?;
+                } else if !std::env::args().any(|arg| arg == "--background") {
+                    platform::show_without_activation(&panel).map_err(std::io::Error::other)?;
+                }
             }
-            let notch = WebviewWindowBuilder::new(
-                app,
-                "notch",
-                WebviewUrl::App("index.html?surface=notch".into()),
-            )
-            .title("TodoCue Notch")
-            .inner_size(notch_geometry::DEFAULT_NOTCH_WIDTH, 32.0)
-            .decorations(false)
-            .transparent(true)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .shadow(false)
-            .focused(false)
-            .focusable(false)
-            .accept_first_mouse(true)
-            .visible(false)
-            .build()?;
-            platform::notch_level(&notch).map_err(std::io::Error::other)?;
-            let metrics = notch_metrics(notch.clone()).map_err(std::io::Error::other)?;
-            notch.set_size(tauri::LogicalSize::new(metrics.compact_width, metrics.band_height))?;
-            position_notch(&notch).map_err(std::io::Error::other)?;
-            platform::configure(&notch, false, metrics.compact_width, metrics.band_height)
-                .map_err(std::io::Error::other)?;
-            if settings.notch_enabled {
-                notch.show()?;
-            }
-            platform::monitor_notch_clicks(app.handle()).map_err(std::io::Error::other)?;
+            #[cfg(not(windows))]
+            start_notch(app.handle(), &settings)?;
+            #[cfg(windows)]
+            windows_edge::panel(app.handle(), panel_showing(app.handle()));
             build_tray(app, &settings.language)?;
             spawn_away_watcher(app.handle().clone());
-            let handle = app.handle().clone();
-            // Native pointer polling keeps screen-following independent of WebView focus.
-            std::thread::spawn(move || {
-                let mut other_since: Option<Instant> = None;
-                let mut layout = String::new();
-                let mut band_height = 0.0;
-                let mut last_metrics = None;
-                // The host reports whether the pointer is on the notch, as a fallback for a
-                // WebView that gets no mouse events while the app is inactive. Switch it off with
-                // TODOCUE_NOTCH_POINTER=0; the renderer then relies on DOM hover alone.
-                let report_pointer = std::env::var("TODOCUE_NOTCH_POINTER").map_or(true, |v| v != "0");
-                let mut pointer_inside: Option<bool> = None;
-                let mut tick = 0_u32;
-                let mut fullscreen_now = false;
-                loop {
-                    std::thread::sleep(Duration::from_millis(100));
-                    tick = tick.wrapping_add(1);
-                    let Some(window) = handle.get_webview_window("notch") else {
-                        break;
-                    };
-                    let desktop = handle.state::<Desktop>();
-                    let state = desktop.notch.lock().unwrap().clone();
-                    let settings = desktop.settings.lock().unwrap().clone();
-                    if let Ok(metrics) = notch_metrics(window.clone()) {
-                        if last_metrics.as_ref() != Some(&metrics) {
-                            band_height = metrics.band_height;
-                            last_metrics = Some(metrics.clone());
-                            let _ = handle.emit_to("notch", "notch:metrics", metrics);
-                        }
-                    }
-                    let Ok(monitors) = window.available_monitors() else {
-                        continue;
-                    };
-                    let current_layout = format!("{:?}:{:?}:{:?}", monitors, settings.notch_display, settings.notch_placement);
-                    let layout_changed = current_layout != layout;
-                    if layout_changed {
-                        let width = if state.expanded || state.stack { state.width.max(128.0) }
-                            else { last_metrics.as_ref().map_or(notch_geometry::DEFAULT_NOTCH_WIDTH, |metrics| metrics.compact_width) };
-                        let height = if state.expanded || state.stack {
-                            state.height.max(band_height)
-                        } else {
-                            band_height.max(18.0)
-                        };
-                        let _ = window.set_size(tauri::LogicalSize::new(width, height));
-                        let _ = platform::configure(&window, state.keyboard, width, height);
-                        // Screens moved or the setting changed: a stored menu bar place is stale.
-                        *desktop.menu_slot.lock().unwrap() = None;
-                        // A placement made from a cached screen read is provisional: keep trying.
-                        if position_notch(&window).is_ok() && !platform::display_details_stale() {
-                            layout = current_layout;
-                        }
-                        if let Some(panel) = handle.get_webview_window("panel") {
-                            if panel.is_visible().unwrap_or(false) {
-                                let _ = fit_panel(&panel, &settings, false);
-                            }
-                        }
-                    }
-                    // Fullscreen detection reads the window list: twice a second is plenty.
-                    if tick % 5 == 1 || layout_changed {
-                        fullscreen_now = settings.quiet_fullscreen && platform::fullscreen(&window);
-                    }
-                    let should_show = settings.notch_enabled && !fullscreen_now;
-                    if window.is_visible().ok() != Some(should_show) {
-                        if should_show {
-                            let _ = window.show();
-                        } else {
-                            release_turn(&desktop.notch);
-                            let _ = window.set_focusable(false);
-                            let _ = window.hide();
-                        }
-                    }
-                    // Panel layout must recover even when the optional notch is hidden.
-                    if !should_show { pointer_inside = None; }
-                    if !settings.notch_enabled { continue; }
-                    // Menu bar icons that come, go or change width move the collapsed band: twice a
-                    // second, and on every tick for a moment after TodoCue's own icon changed.
-                    // Only a band that has finished shrinking moves, so a closing card never hops.
-                    let quick = desktop.menu_refresh.load(Ordering::SeqCst) > 0;
-                    let at_rest = last_metrics.as_ref().is_none_or(|metrics| {
-                        window.inner_size().ok().zip(window.scale_factor().ok()).is_some_and(|(size, scale)| {
-                            let size = size.to_logical::<f64>(scale);
-                            (size.width - metrics.compact_width).abs() <= 1.0
-                                && (size.height - metrics.band_height).abs() <= 1.0
-                        })
-                    });
-                    if should_show && at_rest && !(state.expanded || state.stack) && (tick % 5 == 1 || quick) {
-                        if quick { desktop.menu_refresh.fetch_sub(1, Ordering::SeqCst); }
-                        if refresh_menu_slot(&window) { let _ = position_notch(&window); }
-                    }
-                    if tick % 5 == 3 {
-                        platform::follow_virtual_desktop(&window);
-                    }
-                    let cursor_scale = pointer_scale(&window);
-                    if report_pointer && should_show {
-                        if let (Ok(cursor), Ok(origin), Ok(size), Ok(window_scale)) = (
-                            window.cursor_position(),
-                            window.outer_position(),
-                            window.outer_size(),
-                            window.scale_factor(),
-                        ) {
-                            let inside = notch_geometry::pointer_in_window(
-                                (cursor.x, cursor.y),
-                                cursor_scale,
-                                (origin.x as f64, origin.y as f64),
-                                (size.width as f64, size.height as f64),
-                                window_scale,
-                                PER_SCREEN_SCALE,
-                            );
-                            if pointer_inside != Some(inside) {
-                                pointer_inside = Some(inside);
-                                let _ = handle.emit_to("notch", "notch:pointer", json!({ "inside": inside }));
-                            }
-                        }
-                    }
-                    if (state.expanded && should_show) || settings.notch_display.is_some() {
-                        other_since = None;
-                        continue;
-                    }
-                    let Ok(pointer) = window.cursor_position() else {
-                        continue;
-                    };
-                    let target = monitors
-                        .iter()
-                        .find(|monitor| pointer_on_monitor(pointer, cursor_scale, monitor));
-                    if let Some(monitor) = target {
-                        if window
-                            .current_monitor()
-                            .ok()
-                            .flatten()
-                            .is_some_and(|current| current.position() == monitor.position())
-                        {
-                            other_since = None;
-                            continue;
-                        }
-                        if state.stack
-                            && other_since.get_or_insert_with(Instant::now).elapsed()
-                                < Duration::from_millis(1500)
-                        {
-                            continue;
-                        }
-                        other_since = None;
-                        if let Ok(displays) = notch_display::list(&window) {
-                            if let Some(display) = displays.iter().find(|d| d.monitor.position() == monitor.position()) {
-                                let _ = position_notch_on(&window, display);
-                                // The new display may be in fullscreen; do not reuse the previous screen's result.
-                                fullscreen_now = settings.quiet_fullscreen && platform::fullscreen(&window);
-                                if fullscreen_now { let _ = window.hide(); }
-                            }
-                        }
-                    }
-                }
-            });
+            #[cfg(windows)]
+            {
+                let handle = app.handle().clone();
+                let runtime = app.state::<Arc<Runtime>>().inner().clone();
+                tauri::async_runtime::spawn(watch_tray(handle, runtime));
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1750,12 +2285,24 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if window.label() == "panel" {
-                    panel_hide_animated(window.app_handle());
+                    hide_panel(window.app_handle());
                 } else {
                     let _ = window.hide();
                 }
             }
             if window.label() == "panel" {
+                #[cfg(windows)]
+                if let tauri::WindowEvent::ScaleFactorChanged {
+                    scale_factor,
+                    new_inner_size,
+                    ..
+                } = event
+                {
+                    if let Some(panel) = window.app_handle().get_webview_window("panel") {
+                        let size = new_inner_size.to_logical::<f64>(*scale_factor);
+                        let _ = platform::configure(&panel, true, size.width, size.height);
+                    }
+                }
                 if let tauri::WindowEvent::Resized(size) = event {
                     let app = window.app_handle().clone();
                     let Some(desktop) = app.try_state::<Desktop>() else {
@@ -1813,6 +2360,15 @@ pub fn run() {
         .build(context)
         .expect("TodoCue desktop host failed")
         .run(|app, event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::ExitRequested {
+                code: None,
+                ref api,
+                ..
+            } = event
+            {
+                api.prevent_exit();
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { ref urls } = event {
                 for url in urls {
@@ -1955,8 +2511,17 @@ mod tests {
     }
     #[test]
     fn old_settings_migrate_to_a_safe_top_notch_and_follow_mode() {
-        let settings: Settings = serde_json::from_str(r#"{"notchEnabled":true,"language":"en"}"#).unwrap();
+        assert!(Settings::default().notch_enabled);
+        assert!(
+            !serde_json::from_str::<Settings>(r#"{"notchEnabled":false}"#)
+                .unwrap()
+                .notch_enabled
+        );
+        let settings: Settings =
+            serde_json::from_str(r#"{"notchEnabled":true,"language":"en"}"#).unwrap();
         assert_eq!(settings.notch_placement, notch_display::Placement::Top);
+        #[cfg(windows)]
+        assert_eq!(settings.notch_offset, 0.5);
         assert!(settings.notch_display.is_none());
         assert!(serde_json::from_str::<Settings>(r#"{"notchPlacement":"invalid"}"#).is_err());
     }
@@ -1975,6 +2540,25 @@ mod tests {
         assert!(runtime::validate_path(&request.path).is_ok());
         assert_eq!(request.method, "POST");
         assert_eq!(request.body, Some(json!({ "minutes": 12 })));
+    }
+    #[test]
+    #[cfg(windows)]
+    fn docking_offset_round_trips_and_is_bounded() {
+        for (input, expected) in [(-0.5, 0.0), (0.35, 0.35), (2.1, 1.0), (f64::NAN, 0.5)] {
+            let mut settings = Settings {
+                notch_offset: input,
+                ..Settings::default()
+            };
+            settings.validate().unwrap();
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert_eq!(saved["notchOffset"], expected);
+            assert_eq!(
+                serde_json::from_value::<Settings>(saved)
+                    .unwrap()
+                    .notch_offset,
+                expected
+            );
+        }
     }
     #[test]
     fn pinned_display_and_side_placement_round_trip() {
@@ -1997,6 +2581,17 @@ mod tests {
         assert_eq!(settings.height, 360.0);
         settings.width = f64::NAN;
         assert!(settings.validate().is_err());
+    }
+    #[test]
+    fn shortcut_actions_are_distinct_and_toast_is_not_a_webview_api() {
+        let mut settings = Settings::default();
+        settings.capture_shortcut = Some("Control+Alt+KeyN".into());
+        settings.selection_shortcut = Some("Control+Alt+Shift+KeyN".into());
+        assert_eq!(settings.shortcuts().unwrap().len(), 2);
+        settings.shortcut = Some("Alt+Control+KeyN".into());
+        assert!(settings.shortcuts().is_err());
+        assert!(runtime::validate_path("/toast-actions").is_err());
+        assert!(runtime::validate_path("/focus/away").is_ok());
     }
     #[test]
     fn protocol_routes_cold_and_warm_launches_without_accepting_untrusted_targets() {

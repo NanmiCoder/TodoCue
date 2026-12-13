@@ -2,18 +2,19 @@
 //! desktop has a foreground application or that WebView input has been tested.
 
 use super::windows_activation::{allow_activation, is_passive, prevent_activation};
+use super::{disable_panel_transitions, external_foreground};
 use windows::{
     core::PCWSTR,
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
         System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
         UI::{
-            Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow},
+            Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, SetActiveWindow},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, IsWindowVisible,
-                RegisterClassW, SetWindowLongPtrW, ShowWindow, UnregisterClassW, GWL_EXSTYLE,
-                SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_NOACTIVATE,
-                WS_OVERLAPPEDWINDOW,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GetDesktopWindow,
+                GetWindowLongPtrW, IsWindowVisible, RegisterClassW, SetWindowLongPtrW, ShowWindow,
+                UnregisterClassW, GWL_EXSTYLE, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+                WINDOW_EX_STYLE, WNDCLASSW, WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -125,6 +126,51 @@ impl Drop for TestWindow {
     fn drop(&mut self) {
         if let Some(hwnd) = self.hwnd.take() {
             let _ = unsafe { DestroyWindow(hwnd) };
+        }
+    }
+}
+
+#[test]
+fn blur_only_hides_for_another_app_and_not_during_native_dialogs() {
+    let class = WindowClass::register();
+    let panel = class.create("TodoCue panel", WINDOW_EX_STYLE(0));
+    let sibling = class.create("TodoCue sibling", WINDOW_EX_STYLE(0));
+    let outside = unsafe { GetDesktopWindow() };
+    assert!(!external_foreground(panel.handle(), HWND::default()));
+    assert!(!external_foreground(panel.handle(), panel.handle()));
+    assert!(!external_foreground(panel.handle(), sibling.handle()));
+    assert!(external_foreground(panel.handle(), outside));
+    unsafe {
+        let _ = EnableWindow(panel.handle(), false);
+    }
+    assert!(!external_foreground(panel.handle(), outside));
+    unsafe {
+        let _ = EnableWindow(panel.handle(), true);
+    }
+    assert!(external_foreground(panel.handle(), outside));
+}
+
+#[test]
+fn dismissing_and_reopening_unanimated_panels_preserves_the_outside_window() {
+    let class = WindowClass::register();
+    let outside = class.create("TodoCue outside click target", WINDOW_EX_STYLE(0));
+    unsafe {
+        let _ = ShowWindow(outside.handle(), SW_SHOWNOACTIVATE);
+        let _ = SetActiveWindow(outside.handle());
+    }
+    for _ in 0..2 {
+        let panel = class.create("TodoCue panel regression", WINDOW_EX_STYLE(0));
+        disable_panel_transitions(panel.handle()).expect("Could not disable panel transitions");
+        for _ in 0..3 {
+            unsafe {
+                let _ = ShowWindow(panel.handle(), SW_SHOWNOACTIVATE);
+                assert!(IsWindowVisible(panel.handle()).as_bool());
+                let _ = SetActiveWindow(panel.handle());
+                let _ = SetActiveWindow(outside.handle());
+                let _ = ShowWindow(panel.handle(), SW_HIDE);
+                assert!(!IsWindowVisible(panel.handle()).as_bool());
+                assert_eq!(GetActiveWindow(), outside.handle());
+            }
         }
     }
 }
