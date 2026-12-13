@@ -7,22 +7,28 @@ v0.6.0 起，`.github/workflows/release-macos.yml` 的 `Release desktop (Mac and
 1. 在 `codex/` 分支完成实现、回归、`release-notes/vX.Y.Z.md` 和文档；使用 `npm run release -- X.Y.Z --dry` / `npm run release -- X.Y.Z` 同步全部版本。脚本创建 release commit 与本地 annotated tag，不自动 push。仅推分支并创建 PR；测试修复后若本地 tag 尚未推送，应先让 tag 指向最终待发布提交，不能移动已公开标签。
 2. 通过 PR 质量门禁，以及 `gh workflow run release-macos.yml --ref <分支>` 正式打包预检。手动运行不会公开 Release。验收与边界写在交接/QA，不把 CI 等同于完整 GUI 硬件验收。
 3. 合并 main，确认合并后质量检查通过，使用与版本一致的 `vX.Y.Z` annotated tag 指向已合并提交，再 push 该 tag。
-4. tag 流水线验证版本、锁文件、说明与五项 Mac Secrets，构建四个独立安装包。任何架构或安装回归失败，publish 都跳过。
-5. 验证四份旁置校验和，生成完整 SHA256SUMS；先上传到 draft，再公开并设 Latest。脚本再次验证四包完整和哈希，拒绝覆盖已公开 Release。失败上传保留 draft，允许重跑补齐。
+4. tag 流水线验证版本、锁文件、说明与五项 Mac Secrets，构建六个独立安装包。任何架构或安装回归失败，publish 都跳过。
+5. 验证六份旁置校验和，生成完整 SHA256SUMS；先上传到 draft，再公开并设 Latest。脚本再次验证六包完整和哈希，拒绝覆盖已公开 Release。失败上传保留 draft，允许重跑补齐。
 
-## 四种产物与真实门禁
+## 后续发布的六份安装包与门禁
+
+此清单适用于采用双包构建的后续发布，不追补历史版本的下载文件。工作树构建沿用源码版本号，不代表同名的官方发行版。
 
 | 产物 | runner / 检查 |
 | --- | --- |
 | `TodoCue-X.Y.Z-macOS-arm64.dmg` | macos-26 / 原生 Node、SQLite、Rust、Swift、后台安装与重启 |
 | `TodoCue-X.Y.Z-macOS-x64.dmg` | macos-15-intel / 同上 |
-| `TodoCue-X.Y.Z-Windows-x64-setup.exe` | windows-latest / Rust、完整运行时、十组 NSIS 安装与恢复检查 |
-| `TodoCue-X.Y.Z-Windows-arm64-setup.exe` | windows-11-arm / 同上 |
-| `SHA256SUMS` | 四个最终安装文件的 SHA-256 |
+| `TodoCue-X.Y.Z-Windows-x64-online-setup.exe` | windows-latest / 原生运行时检查、在线包安装 |
+| `TodoCue-X.Y.Z-Windows-x64-setup.exe` | windows-latest / 离线包覆盖重装、NSIS 恢复检查 |
+| `TodoCue-X.Y.Z-Windows-arm64-online-setup.exe` | windows-11-arm / 原生运行时检查、在线包安装 |
+| `TodoCue-X.Y.Z-Windows-arm64-setup.exe` | windows-11-arm / 离线包覆盖重装、NSIS 恢复检查 |
+| `SHA256SUMS` | 六个最终安装文件的 SHA-256 |
 
 Mac 包由 `npm run desktop:macos -- --release` 构建，路径 `apps/desktop/build/`。内置 Node 26.7.0（下载 SHA 固定）、锁定生产依赖、对应 SQLite 扩展、通知辅助程序和 Skill；按内到外 Developer ID 同团队签名。App ZIP 和 DMG 分别提交 Apple 公证，仅接受 `Accepted`，staple、validate 和 Gatekeeper 全通过才上传。临时证书/钥匙串始终清理，公证 JSON 留存 7 天。
 
-Windows 使用 `npm run windows:build -- --release`，对应架构的 Node/SQLite/helper 与离线 WebView2，当前用户 NSIS。暂未配置 Authenticode 证书，正式包明确为未签名；版本说明须保留此信息。生成前清理旧 NSIS 输出，避免缓存混入上版安装器。不能用 x64 外壳或模拟运行代替 ARM64 原生 Node/SQLite SQL 检查。
+Windows 使用 `npm run windows:build -- --release`，为当前架构生成两种当前用户 NSIS 安装包及各自的 `.sha256`。两者内置相同的 Node、SQLite 和通知助手。精简在线包在缺少 WebView2 时联网下载运行时；完整离线包自带 WebView2 安装程序。非发布构建可用 `npm run windows:build -- --online-only` 或 `npm run windows:build -- --offline-only`。CI 先安装在线包，再用离线包覆盖重装。不能用 x64 外壳或模拟运行代替 ARM64 原生 Node/SQLite SQL 检查。
+
+Windows 包没有 Authenticode 签名，版本说明必须写明。工作台仅在用户点击时查询官方 GitHub 正式版元数据，不自动下载或执行。安装前核对可信发布页的 `SHA256SUMS`，退出应用并备份完整数据目录。安装器禁止直接降级；如需回退，先另存新版数据，再卸载新版、恢复升级前的数据副本并安装旧版。不要用旧程序直接打开迁移过的数据库。
 
 Mac 安装冒烟 `scripts/smoke-macos-install.mjs` 仅允许可弃用的 GitHub macOS runner，禁止在开发用户运行；Windows 冒烟同样仅用于可弃用用户。两者自建中文/空格数据目录，不操作个人生产数据库。Mac 检查打包副本 bootstrap、CLI 所属目录、附件、幂等、后台重启、非默认端口、卸载保留数据。
 

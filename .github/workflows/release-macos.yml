@@ -205,6 +205,8 @@ jobs:
           path: |
             apps/desktop/build/TodoCue-${{ needs.validate.outputs.version }}-Windows-${{ matrix.arch }}-setup.exe
             apps/desktop/build/TodoCue-${{ needs.validate.outputs.version }}-Windows-${{ matrix.arch }}-setup.exe.sha256
+            apps/desktop/build/TodoCue-${{ needs.validate.outputs.version }}-Windows-${{ matrix.arch }}-online-setup.exe
+            apps/desktop/build/TodoCue-${{ needs.validate.outputs.version }}-Windows-${{ matrix.arch }}-online-setup.exe.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -246,10 +248,12 @@ jobs:
             sha256sum --check "$file.sha256"
           done
           for arch in arm64 x64; do
-            file="TodoCue-${RELEASE_VERSION}-Windows-${arch}-setup.exe"
-            test -s "$file"
-            test -s "$file.sha256"
-            sha256sum --check "$file.sha256"
+            for suffix in setup.exe online-setup.exe; do
+              file="TodoCue-${RELEASE_VERSION}-Windows-${arch}-${suffix}"
+              test -s "$file"
+              test -s "$file.sha256"
+              sha256sum --check "$file.sha256"
+            done
           done
           sha256sum "TodoCue-${RELEASE_VERSION}-macOS-"*.dmg "TodoCue-${RELEASE_VERSION}-Windows-"*-setup.exe > SHA256SUMS
       - name: Upload to a draft, then publish

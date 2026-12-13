@@ -3,11 +3,15 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { validateVersion } from "./release.mjs";
+import { windowsInstallerPlan } from "./windows-bundler.mjs";
 
 export function verifyReleaseAssets(directory, version) {
   validateVersion(version);
-  const names = ["macOS-arm64.dmg", "macOS-x64.dmg", "Windows-arm64-setup.exe", "Windows-x64-setup.exe"]
-    .map(suffix => `TodoCue-${version}-${suffix}`);
+  const architectures = ["arm64", "x64"];
+  const names = [
+    ...architectures.map(arch => `TodoCue-${version}-macOS-${arch}.dmg`),
+    ...architectures.flatMap(arch => windowsInstallerPlan(version, arch).map(({ name }) => name)),
+  ];
   const lines = names.map(name => {
     const bytes = fs.readFileSync(path.join(directory, name));
     if (!bytes.length) throw new Error(`Empty installer: ${name}`);

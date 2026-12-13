@@ -8,16 +8,19 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
+import { checkVersions } from "./release.mjs";
+import { windowsInstallerPlan } from "./windows-bundler.mjs";
 
 // Run only on disposable Windows build runners, with a new isolated data directory.
 // This exercises the installed package; it never uses the checkout's Node/runtime.
 assert.equal(process.platform, "win32", "Windows installation smoke requires Windows");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const target = `${process.arch === "arm64" ? "aarch64" : "x86_64"}-pc-windows-msvc`;
-const bundles = path.join(root, "apps/desktop/src-tauri/target", target, "release/bundle/nsis");
-const installers = (await fs.readdir(bundles)).filter(name => name.endsWith(".exe"));
-assert.equal(installers.length, 1, "Expected one preview installer");
-const installer = path.join(bundles, installers[0]);
+const [onlineInstaller, installer] = windowsInstallerPlan(checkVersions(root), process.arch)
+  .map(({ name }) => path.join(root, "apps/desktop/build", name));
+for (const file of [onlineInstaller, installer]) {
+  const digest = createHash("sha256").update(await fs.readFile(file)).digest("hex");
+  assert.equal((await fs.readFile(`${file}.sha256`, "utf8")).trim(), `${digest}  ${path.basename(file)}`);
+}
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "todocue-install-smoke-"));
 const app = path.join(temporary, "app");
 const home = path.join(temporary, "自定义 data home");
@@ -36,7 +39,7 @@ const registration = path.join(process.env.LOCALAPPDATA, "TodoCue/homes", `${hom
 const manifest = path.join(home, "windows-runtime.json");
 let mcp, gui;
 let taskDisabled = false;
-const report = { architecture: process.arch, installer: installers[0], passed: [] };
+const report = { architecture: process.arch, installer: path.basename(installer), onlineInstaller: path.basename(onlineInstaller), passed: [] };
 const pass = name => { report.passed.push(name); console.log(`PASS ${name}`); };
 const run = async (file, args, timeout = 60000, childEnv = env) => (await exec(file, args, { env: childEnv, windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024 })).stdout;
 const command = async (...args) => JSON.parse(await run(cli, ["--home", home, "--json", ...args]));
@@ -47,6 +50,7 @@ const waitForInstalledHealth = async (timeoutMs = 15000) => {
   let status;
   do {
     status = await command("service", "status");
+    assert.equal(Object.hasOwn(status.runtime ?? {}, "token"), false, "service status must not expose the runtime token");
     if (status.launchAgent.loaded) return status;
     await new Promise(resolve => setTimeout(resolve, 250));
   } while (Date.now() < deadline);
@@ -69,8 +73,8 @@ const expectInstallerFailure = async () => {
   assert(await present(path.join(home, "todocue.sqlite")), "Failed recovery removed the database");
 };
 try {
-  await run(installer, ["/S", `/D=${app}`], 300000);
-  for (const name of ["todocue-desktop.exe", "todocue-cli.exe", "todocue-runtime.exe", "TodoCueNotifier.exe", "runtime/bin/node.exe", "runtime/packages/cli/dist/index.js", "skills/todocue/SKILL.md", "uninstall.exe"]) {
+  await run(onlineInstaller, ["/S", `/D=${app}`], 300000);
+  for (const name of ["todocue-desktop.exe", "todocue-cli.exe", "todocue-runtime.exe", "TodoCueNotifier.exe", "runtime/bin/node.exe", "runtime/packages/cli/dist/index.js", "skills/todocue/SKILL.md", "skills/todocue/references/windows.md", "skills/todocue/references/periodic-reminders.md", "skills/todocue/references/task-fields.md", "uninstall.exe"]) {
     assert(await present(path.join(app, name)), `Installed file missing: ${name}`);
   }
   assert.equal((await run(node, ["-p", "process.arch"])).trim(), process.arch);

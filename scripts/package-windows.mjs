@@ -5,11 +5,12 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { materializeWorkspaceLinks, stageRuntime } from "./stage-runtime.mjs";
 import { checkRelease, checkVersions } from "./release.mjs";
-import { runWindowsBundler } from "./windows-bundler.mjs";
+import { buildWindowsInstallers, windowsInstallerPlan } from "./windows-bundler.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (process.platform !== "win32" || !["x64", "arm64"].includes(process.arch)) throw new Error("Build on a Windows x64 or ARM64 runner");
 const version = checkVersions(root);
+const plan = windowsInstallerPlan(version, process.arch, process.argv.slice(2));
 if (process.argv.includes("--release")) checkRelease(root, process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined);
 const arch = process.arch, target = `${arch === "arm64" ? "aarch64" : "x86_64"}-pc-windows-msvc`;
 const nodeVersion = "26.7.0";
@@ -44,23 +45,4 @@ run("cargo", ["build", "--release", "--locked", "--manifest-path", path.join(nat
 const binaries = path.join(staging, "binaries"); fs.mkdirSync(binaries);
 for (const name of ["todocue-cli", "todocue-runtime", "TodoCueNotifier"]) fs.copyFileSync(path.join(native, "target", target, "release", `${name}.exe`), path.join(binaries, `${name}-${target}.exe`));
 fs.cpSync(path.join(root, "skills/todocue"), path.join(staging, "skills/todocue"), { recursive: true });
-const config = {
-  bundle: { active: true, targets: ["nsis"], resources: { "target/staged/runtime/": "runtime/", "target/staged/skills/": "skills/" }, externalBin: ["target/staged/binaries/todocue-cli", "target/staged/binaries/todocue-runtime", "target/staged/binaries/TodoCueNotifier"],
-    windows: { webviewInstallMode: { type: "offlineInstaller" }, nsis: { installMode: "currentUser", installerHooks: "windows-hooks.nsh", languages: ["English", "SimpChinese"] } } },
-};
-fs.writeFileSync(path.join(native, "target/windows-config.json"), JSON.stringify(config, null, 2));
-// Rust caches may contain installers from an older version/product name.
-const output = path.join(native, "target", target, "release", "bundle/nsis");
-fs.rmSync(output, { recursive: true, force: true });
-await runWindowsBundler(process.execPath, [npm, "run", "tauri", "--workspace", "@todocue/desktop", "--", "build", "--target", target, "--config", "src-tauri/target/windows-config.json"], { cwd: root });
-for (const file of fs.readdirSync(output).filter(file => file.endsWith(".exe"))) {
-  fs.writeFileSync(path.join(output, `${file}.sha256`), `${createHash("sha256").update(fs.readFileSync(path.join(output, file))).digest("hex")}  ${file}\n`);
-}
-const installers = fs.readdirSync(output).filter(file => file.endsWith(".exe"));
-if (installers.length !== 1) throw new Error("Expected exactly one Windows installer");
-const releaseOut = path.join(root, "apps/desktop/build");
-fs.mkdirSync(releaseOut, { recursive: true });
-const name = `TodoCue-${version}-Windows-${arch}-setup.exe`;
-fs.copyFileSync(path.join(output, installers[0]), path.join(releaseOut, name));
-fs.writeFileSync(path.join(releaseOut, `${name}.sha256`), `${createHash("sha256").update(fs.readFileSync(path.join(releaseOut, name))).digest("hex")}  ${name}\n`);
-console.log(`Windows ${arch} installer: ${path.join(releaseOut, name)}`);
+await buildWindowsInstallers({ root, target, npm, plan });
