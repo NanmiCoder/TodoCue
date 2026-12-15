@@ -23,7 +23,7 @@ import {
   type DesktopSettings,
   defaults,
 } from "./bridge.js";
-import { translate } from "./i18n.js";
+import { phrases, translate } from "./i18n.js";
 import { failureOf, isNotFound } from "./errors.js";
 import { chord, platform } from "./platform.js";
 import { moveMessage, type UndoAction } from "./toast.js";
@@ -174,6 +174,7 @@ export function Panel() {
     if (route === "list" && !quickInput.current?.closest("[inert]")) quickInput.current?.focus();
   }, [route, quickFocusTick]);
   const t = translate(settings.language);
+  const p = phrases(settings.language);
   const reduced = useReducedMotion();
   const [revealTick, setRevealTick] = useState(0);
   useEffect(() => watchReveal(() => setRevealTick((tick) => tick + 1), onPanelRevealed), []);
@@ -517,7 +518,7 @@ export function Panel() {
           if (stopped || !isNotFound(error)) return;
           drafts.current.delete(selected.id);
           if (activePage.current.route === "detail") {
-            notify({ message: settings.language === "en" ? "That task was deleted" : "这个任务已被删除" });
+            notify({ message: t("taskDeleted") });
             back();
           }
         });
@@ -659,7 +660,7 @@ export function Panel() {
         : client.completeTask(task.id, { expectedVersion: task.version }));
       if (task.status !== "done")
         notify({
-          message: settings.language === "en" ? `Completed “${result.task.title}”` : `已完成「${result.task.title}」`,
+          message: p.completedTask(result.task.title),
           undo: { kind: "reopen", taskId: result.task.id, version: result.task.version },
         });
       if (selected?.id === task.id) setSelected(result.task);
@@ -684,7 +685,7 @@ export function Panel() {
     snooze: (task) =>
       void run(async () => {
         await taskCommands.snooze(latestTask(task));
-        notify({ message: settings.language === "en" ? "Reminding you in 10 minutes" : "将在 10 分钟后提醒" });
+        notify({ message: t("panelSnoozed") });
       }),
     tomorrow: (task) => setPendingReschedule({ task: latestTask(task), date: shiftDate(planToday, 1) }),
     edit: (task) => edit(latestTask(task)),
@@ -736,7 +737,7 @@ export function Panel() {
       setPendingDelete(null);
       deleteTrigger.current = null;
       notify({
-        message: settings.language === "en" ? `Deleted “${task.title}”` : `已删除「${task.title}」`,
+        message: p.deletedTask(task.title),
       });
       // Its draft goes with it, and so does any page of it: detail, or the edit form it was opened on.
       drafts.current.delete(task.id);
@@ -780,7 +781,7 @@ export function Panel() {
           try {
             const created = await client.createTask(payload, { idempotencyKey: operation.key });
             notify({
-              message: settings.language === "en" ? `Added “${created.task.title}”` : `已添加「${created.task.title}」`,
+              message: p.addedTask(created.task.title),
             });
             const restoreFocus = ownsFocus && activePage.current.route === route && quickFocusRevision.current === focusRevision && (
               document.activeElement === quickInput.current || document.activeElement === submitter ||
@@ -803,7 +804,7 @@ export function Panel() {
             if (!quick.trim()) quickInput.current?.focus();
           }}
           disabled={!connection.online || saving}
-          aria-label={quick.trim() ? t("save") : settings.language === "en" ? "Add a task" : "新增待办"}
+          aria-label={quick.trim() ? t("save") : t("addATask")}
           whileTap={reduced ? undefined : { scale: 0.9 }}
         >
           <AnimatePresence mode="popLayout" initial={false}>
@@ -852,16 +853,14 @@ export function Panel() {
           }}
           placeholder={
             addDate && addDate !== board?.context.today
-              ? `${settings.language === "en" ? "Add to" : "添加到"} ${dayLabel(addDate!, settings.language)}…`
+              ? p.quickAddTo(dayLabel(addDate!, settings.language))
               : windowsHome
-                ? settings.language === "en" ? "Add a task, try “Call at 3pm”" : "添加待办，如「明天 9 点开会」"
-              : settings.language === "en"
-                ? "Add to today…"
-                : "添加到今天…"
+                ? t("quickPlaceholderWindows")
+              : t("quickPlaceholderToday")
           }
           aria-label={
-            windowsHome ? settings.language === "en" ? "Quick add" : "快速添加待办"
-              : settings.language === "en" ? "Quick add to today" : "快速添加到今天"
+            windowsHome ? t("quickAdd")
+              : t("quickAddToday")
           }
           disabled={!connection.online}
         />
@@ -933,9 +932,7 @@ export function Panel() {
         <>
           <ResizeEdge
             direction="West"
-            label={
-              settings.language === "en" ? "Resize panel width" : "面板宽度"
-            }
+            label={t("resizeWidth")}
             onError={setError}
             onReset={() => {
               const next = { ...settings, width: 340 };
@@ -945,9 +942,7 @@ export function Panel() {
           />
           <ResizeEdge
             direction="South"
-            label={
-              settings.language === "en" ? "Resize panel height" : "面板高度"
-            }
+            label={t("resizeHeight")}
             onError={setError}
             onReset={() => {
               const next = { ...settings, height: 680 };
@@ -1005,22 +1000,16 @@ export function Panel() {
           onConfirm={async (date, mode) => {
             const before = pendingReschedule.task;
             const { task: after } = await taskCommands.reschedule(before, date, mode);
-            notify({ message: settings.language === "en" ? `Moved to ${date}` : `已改期到 ${date}`, undo: rescheduleUndo(before, after) });
+            notify({ message: p.movedTo(date), undo: rescheduleUndo(before, after) });
             setPendingReschedule(null);
             void refresh();
           }} />
       )}
       {pendingMove && (
         <div className="confirmation frost" role="alertdialog">
-          <h3>
-            {settings.language === "en"
-              ? "Plan is past the deadline"
-              : "计划晚于截止时间"}
-          </h3>
+          <h3>{t("pastDeadlineTitle")}</h3>
           <p>
-            {settings.language === "en"
-              ? `Moving “${pendingMove.title}” to ${dayLabel(pendingMove.input.targetGroup, settings.language, board?.context.today)} lands after its deadline. The deadline and reminder keep their values.`
-              : `将「${pendingMove.title}」改期到 ${dayLabel(pendingMove.input.targetGroup, settings.language, board?.context.today)}，会晚于原截止时间。截止日期和提醒时间将保持原值。`}
+            {p.pastDeadlineBody(pendingMove.title, dayLabel(pendingMove.input.targetGroup, settings.language, board?.context.today))}
           </p>
           <button
             className="pill"
@@ -1036,12 +1025,10 @@ export function Panel() {
               })
             }
           >
-            {settings.language === "en"
-              ? "Reschedule and keep deadline"
-              : "保留截止日期并改期"}
+            {t("keepDeadline")}
           </button>
           <button className="text-button" onClick={() => setPendingMove(null)}>
-            {settings.language === "en" ? "Cancel" : "取消"}
+            {t("cancelAction")}
           </button>
         </div>
       )}
@@ -1081,10 +1068,8 @@ export function Panel() {
                 setQuickDate(board?.context.today);
                 navigate("calendar");
               }}
-              aria-label={
-                settings.language === "en" ? "Open calendar" : "打开日历"
-              }
-              title={`${settings.language === "en" ? "Open calendar" : "打开日历"} (${chord("⇧K")})`}
+              aria-label={t("openCalendar")}
+              title={`${t("openCalendar")} (${chord("⇧K")})`}
             >
               <Icon name="calendar" />
             </button>
@@ -1092,15 +1077,15 @@ export function Panel() {
           <button
             className={`icon-button ${panelPinned ? "is-pinned" : ""}`}
             onClick={() => setPanelPinned((value) => !value)}
-            aria-label={settings.language === "en" ? "Pin panel" : "固定面板"}
+            aria-label={t("pinPanel")}
             aria-pressed={panelPinned}
             title={
               platform === "windows" ? panelPinned
-                ? settings.language === "en" ? "Unpin to hide when switching apps" : "取消固定，切换应用时自动收起"
-                : settings.language === "en" ? "Pin to keep the panel visible when switching apps" : "固定面板，切换应用时保持显示"
+                ? t("unpinPanelWindows")
+                : t("pinPanelWindows")
               : panelPinned
-                ? settings.language === "en" ? "Unpin (allow Esc to hide)" : "取消固定（允许 Esc 收起）"
-                : settings.language === "en" ? "Pin the panel so Esc doesn’t hide it" : "固定面板，防止 Esc 误收起"
+                ? t("unpinPanel")
+                : t("pinPanelHint")
             }
           >
             <Icon name="pin" />
@@ -1109,10 +1094,8 @@ export function Panel() {
             className="icon-button"
             onClick={() => setMenuOpen((value) => !value)}
             aria-expanded={menuOpen}
-            aria-label={
-              settings.language === "en" ? "More actions" : "更多操作"
-            }
-            title={settings.language === "en" ? "More actions" : "更多操作"}
+            aria-label={t("moreActions")}
+            title={t("moreActions")}
           >
             <Icon name="more" />
           </button>
@@ -1121,8 +1104,8 @@ export function Panel() {
             onClick={() => void hidePanel()}
             aria-label={t("hide")}
             title={platform === "windows"
-              ? settings.language === "en" ? "Hide to the system tray · Reminders stay on" : "收起到系统托盘 · 提醒继续运行"
-              : settings.language === "en" ? "Hide the panel; tasks and reminders keep running" : "收起面板，任务与提醒继续运行"}
+              ? t("hidePanelWindows")
+              : t("hidePanelHint")}
           >
             <Icon name="close" />
           </button>
@@ -1135,7 +1118,7 @@ export function Panel() {
                 onCompleted={() => navigate("completed")} context={board?.context} count={count} completed={completed} />
             ) : (
               <>
-                <nav className="tabs" aria-label={settings.language === "en" ? "Task views" : "任务视图切换"}>
+                <nav className="tabs" aria-label={t("taskViews")}>
                   <div className="tab-dots">
                     {(["today", "upcoming", "all"] as const).map((tab) => (
                       <button
@@ -1176,24 +1159,14 @@ export function Panel() {
                   <Numeral value={count} />
                   <div className="instrument-caption">
                     <strong>
-                      {settings.language === "en"
-                        ? view === "upcoming"
-                          ? "upcoming"
-                          : "to-dos"
-                        : view === "upcoming"
-                          ? "件即将到来"
-                          : "件待办"}
+                      {view === "upcoming" ? t("captionUpcoming") : t("captionTodos")}
                     </strong>
                     <time>
                       {view === "today"
                         ? `${board ? new Intl.DateTimeFormat(settings.language, { month: "long", day: "numeric", weekday: "short", timeZone: board.context.timezone }).format(new Date(board.context.now)) : "—"} · ${t("completed")} ${completed}`
-                        : settings.language === "en"
-                          ? view === "all"
-                            ? "Organized by project"
-                            : "Ordered by planned date"
-                          : view === "all"
-                            ? "按项目整理"
-                            : "按计划日期排列"}
+                        : view === "all"
+                          ? t("byProject")
+                          : t("byPlanDate")}
                     </time>
                   </div>
                 </div>
@@ -1205,30 +1178,20 @@ export function Panel() {
             <HeaderSwap key={route} reduced={!!reduced}>
             <h1 className="page-heading">
               {isTool(route) ? toolLabel(route, settings.language) : route === "settings"
-                ? settings.language === "en"
-                  ? "Preferences"
-                  : "偏好设置"
+                ? t("preferences")
                 : route === "calendar"
-                  ? settings.language === "en"
-                    ? "Calendar"
-                    : "日历"
+                  ? t("calendar")
                   : route === "completed"
                     ? t("completed")
                     : route === "periodic"
-                      ? settings.language === "en"
-                        ? "Periodic reminders"
-                        : "周期提醒"
+                      ? t("periodicReminders")
                       : route === "periodicForm"
                         ? periodicDraft.original
-                          ? settings.language === "en"
-                            ? "Edit periodic reminder"
-                            : "编辑周期提醒"
+                          ? t("editPeriodic")
                           : t("addReminder")
                         : selected
                           ? t("edit")
-                          : settings.language === "en"
-                            ? "A little thing to remember"
-                            : "记下一件事"}
+                          : t("rememberOne")}
             </h1>
             </HeaderSwap>
           )
@@ -1278,7 +1241,7 @@ export function Panel() {
             }}
           >
             <Icon name="repeat" />
-            {settings.language === "en" ? "Periodic reminders…" : "周期提醒…"}
+            {t("periodicRemindersMenu")}
           </button>
           <button
             onClick={() => {
@@ -1305,7 +1268,7 @@ export function Panel() {
             }}
           >
             <Icon name="repeat" />
-            {settings.language === "en" ? "Refresh" : "刷新"}
+            {t("refresh")}
           </button>
           <button
             onClick={() => {
@@ -1319,13 +1282,13 @@ export function Panel() {
                 )
                 .then((path) => {
                   const name = path.split(/[\\/]/).pop() ?? path;
-                  notify({ message: settings.language === "en" ? `Exported to ${name}` : `已导出到 ${name}` });
+                  notify({ message: p.exportedTo(name) });
                 })
                 .catch((failure) => setError(String(failure)));
               setMenuOpen(false);
             }}
           >
-            ↓ {settings.language === "en" ? "Export JSON" : "导出 JSON"}
+            ↓ {t("exportJson")}
           </button>
           <div className="header-menu-divider" role="separator" />
           <button
@@ -1335,7 +1298,7 @@ export function Panel() {
             }}
           >
             <Icon name="power" />
-            {settings.language === "en" ? "Quit TodoCue" : "退出 TodoCue"}
+            {t("quitApp")}
           </button>
         </div>
       )}
@@ -1348,7 +1311,7 @@ export function Panel() {
             reveal={route === "list" ? undefined : pageReveal}
           >
             <PageBoundary language={settings.language}>
-            <Suspense fallback={<p role="status" className="tool-status">{settings.language === "en" ? "Loading…" : "加载中…"}</p>}>
+            <Suspense fallback={<p role="status" className="tool-status">{t("loading")}</p>}>
             {isTool(route) && (board ? <Toolbox tool={route} board={board} task={selected} language={settings.language}
               openTask={openTask} startFocus={startFocus} refresh={refresh} initialText={captureSeed.text}
               onTool={name => name === "capture" ? beginCapture("") : navigate(name)}
@@ -1387,7 +1350,7 @@ export function Panel() {
                   <motion.div layoutScroll className="list-scroll" ref={listScroll}>
                     {moving && (
                       <div className="list-hint" role="status">
-                        {settings.language === "en" ? "Saving the move…" : "正在保存移动…"}
+                        {t("savingMove")}
                       </div>
                     )}
                     <AnimatePresence initial={false}>
@@ -1431,12 +1394,8 @@ export function Panel() {
                                 ? t("must")
                                 : board?.next.next?.group ===
                                     "scheduled_reached"
-                                  ? settings.language === "en"
-                                    ? "Planned time reached"
-                                    : "已到计划时间"
-                                  : settings.language === "en"
-                                    ? "Unscheduled"
-                                    : "未安排"}
+                                  ? t("plannedTimeReached")
+                                  : t("unscheduled")}
                           </span>
                         </div>
                         <div className="next-body">
@@ -1499,16 +1458,8 @@ export function Panel() {
                         <div className="search-field">
                           <Icon name="search" />
                           <input
-                            aria-label={
-                              settings.language === "en"
-                                ? "Search tasks"
-                                : "搜索任务"
-                            }
-                            placeholder={
-                              settings.language === "en"
-                                ? "Search tasks, projects or notes"
-                                : "搜索任务、项目或备注"
-                            }
+                            aria-label={t("searchTasks")}
+                            placeholder={t("searchPlaceholder")}
                             value={search}
                             onChange={(event) => setSearch(event.target.value)}
                           />
@@ -1516,8 +1467,8 @@ export function Panel() {
                             <button
                               type="button"
                               className="search-clear"
-                              aria-label={settings.language === "en" ? "Clear search" : "清除搜索"}
-                              title={settings.language === "en" ? "Clear search" : "清除搜索"}
+                              aria-label={t("clearSearch")}
+                              title={t("clearSearch")}
                               onClick={() => setSearch("")}
                             >
                               <Icon name="close" size={10} />
@@ -1529,9 +1480,7 @@ export function Panel() {
                       <TabSwap key={view} direction={viewDirection} reduced={!!reduced}>
                       {view === "all" && search.trim() && (
                         <p className="search-hint">
-                          {settings.language === "en"
-                            ? "Clear the search to reorder by dragging"
-                            : "清除搜索后可拖动调整顺序"}
+                          {t("searchHint")}
                         </p>
                       )}
                       {!board && connection.online ? (
@@ -1540,7 +1489,7 @@ export function Panel() {
                         !board ? (
                           <EmptyState
                             icon="clock"
-                            title={settings.language === "en" ? "Tasks show up here once connected" : "连接后，任务会显示在这里"}
+                            title={t("connectFirst")}
                           />
                         ) : platform === "windows" ? (
                           <WindowsEmpty view={view} language={settings.language} completed={completed}
@@ -1587,17 +1536,13 @@ export function Panel() {
                                                 board!.ordering.revision,
                                             });
                                           notify({
-                                            message: settings.language === "en" ? "Order updated" : "已恢复自动排序",
+                                            message: t("orderRestored"),
                                             undo: { kind: "order", token: result.undoToken },
                                           });
                                         })
                                       }
-                                      aria-label={
-                                        settings.language === "en"
-                                          ? `Restore automatic order in ${group.label}`
-                                          : `${group.label}恢复自动排序`
-                                      }
-                                      title={settings.language === "en" ? "Manual order · restore automatic" : "手动排序 · 恢复自动排序"}
+                                      aria-label={p.restoreOrderIn(group.label)}
+                                      title={t("manualOrder")}
                                     >
                                       <Icon name="repeat" size={10} />
                                     </button>
@@ -1644,11 +1589,7 @@ export function Panel() {
                           <div className="completed-today-heading">
                             <button
                               aria-expanded={completedExpanded}
-                              aria-label={
-                                settings.language === "en"
-                                  ? `${completedExpanded ? "Collapse" : "Expand"} completed today`
-                                  : `${completedExpanded ? "收起" : "展开"}今日已完成`
-                              }
+                              aria-label={p.toggleCompletedToday(completedExpanded)}
                               onClick={() =>
                                 setCompletedExpanded((value) => !value)
                               }
@@ -1662,15 +1603,11 @@ export function Panel() {
                                     : undefined,
                                 }}
                               />
-                              {settings.language === "en"
-                                ? "Completed today"
-                                : "今日已完成"}{" "}
+                              {t("completedToday")}{" "}
                               {completed}
                             </button>
                             <button onClick={() => navigate("completed")}>
-                              {settings.language === "en"
-                                ? "View all"
-                                : "查看全部"}
+                              {t("viewAll")}
                             </button>
                           </div>
                           <TaskWindow
@@ -1703,7 +1640,7 @@ export function Panel() {
                       setSettings(next);
                     }} />
                     <button type="button" onClick={() => navigate("reminders")}>
-                      <Icon name="bell" size={16} />{settings.language === "en" ? "Reminders" : "提醒中心"}
+                      <Icon name="bell" size={16} />{t("remindersCenter")}
                     </button>
                   </footer>
                 )}
@@ -1850,10 +1787,10 @@ export function Panel() {
                 onSaved={(task, submitted) => {
                   notify({
                     message: submitted.original
-                      ? settings.language === "en" ? "Saved" : "已保存"
+                      ? t("saved")
                       : submitted.repeat !== "none"
-                        ? settings.language === "en" ? "Repeating task created" : "已创建重复任务"
-                        : settings.language === "en" ? `Added “${task.title}”` : `已添加「${task.title}」`,
+                        ? t("repeatingCreated")
+                        : p.addedTask(task.title),
                   });
                   const key = submitted.original?.id ?? "new";
                   const cached = drafts.current.get(key);
@@ -1944,15 +1881,15 @@ export function Panel() {
               <button
                 className="toast-undo"
                 disabled={!connection.online || saving || !!taskDrag.drag}
-                title={`${settings.language === "en" ? "Undo" : "撤销"} (${chord("Z")})`}
+                title={`${t("undo")} (${chord("Z")})`}
                 onClick={() => void undoAction(toast.undo!)}
               >
-                {settings.language === "en" ? "Undo" : "撤销"}
+                {t("undo")}
               </button>
             )}
             <button
               className="toast-close"
-              aria-label={settings.language === "en" ? "Dismiss" : "关闭提示"}
+              aria-label={t("dismiss")}
               onClick={() => dismiss(toast.id)}
             >
               <Icon name="close" size={platform === "windows" ? 14 : 10} />

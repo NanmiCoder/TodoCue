@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Task } from "@todocue/shared";
 import { DateTime } from "luxon";
 import { Icon } from "./icons.js";
+import { translate } from "./i18n.js";
 import { workspaceRequest, type WorkspaceProps } from "./workspace.js";
 import {
   calendarByteLimit, CalendarError, duplicateEvents, eventStart, exportCalendar, parseCalendar, timedEventEnd,
@@ -37,7 +38,7 @@ function dateLabel(input: CalendarInput | Task, timezone: string, language: Work
   if (!start) return "";
   if (start.length === 10) {
     const end = input.dueDate && input.dueDate > start ? ` – ${input.dueDate}` : "";
-    return `${start}${end} · ${language === "en" ? "All day" : "全天"}`;
+    return `${start}${end} · ${translate(language)("allDay")}`;
   }
   const format = (stamp: string) => DateTime.fromISO(stamp, { zone: timezone }).toFormat("yyyy-MM-dd HH:mm");
   const until = "id" in input ? timedEventEnd(input, start).toISO() : input.dueAt;

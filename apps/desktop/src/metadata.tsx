@@ -1,6 +1,7 @@
 import type { Task } from "@todocue/shared";
 import { dayLabel, dateOf, instantLabel, taskOverdue } from "./dates.js";
 import { Icon } from "./icons.js";
+import { phrases, translate } from "./i18n.js";
 
 export function timeLabel(
   instant: string,
@@ -11,18 +12,14 @@ export function timeLabel(
   return instantLabel(instant, timezone, language, today);
 }
 export function estimateLabel(minutes: number, language: string) {
-  if (minutes < 60) return `${minutes} ${language === "en" ? "min" : "分钟"}`;
+  if (minutes < 60) return phrases(language).estimateMinutes(minutes);
   const hours = Math.floor(minutes / 60),
     rest = minutes % 60;
-  return language === "en"
-    ? `${hours}h${rest ? ` ${rest}m` : ""}`
-    : `${hours} 小时${rest ? ` ${rest} 分` : ""}`;
+  return phrases(language).estimateHours(hours, rest);
 }
 export function priorityLabel(priority: Task["priority"], language: string) {
   if (priority === "none") return undefined;
-  return language === "en"
-    ? { low: "Low priority", medium: "Important", high: "Urgent" }[priority]
-    : { low: "低优先级", medium: "重要", high: "紧急" }[priority];
+  return translate(language)(({ low: "priorityLow", medium: "priorityMedium", high: "priorityHigh" } as const)[priority]);
 }
 export function TaskMetadata({
   task,

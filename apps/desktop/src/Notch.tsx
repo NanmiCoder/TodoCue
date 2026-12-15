@@ -69,13 +69,10 @@ import { taskCommands } from "./taskCommands.js";
 import { taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
 import { menuTriggers, useContextMenu, type MenuAnchor } from "./ContextMenu.js";
 import type { UndoAction } from "./toast.js";
-import { translate } from "./i18n.js";
+import { phrases, translate } from "./i18n.js";
 import { useRuntime } from "./useRuntime.js";
 import { dial, motionTokens } from "./tokens.js";
 import { isCompositionKey, QuickAddRequest } from "./quickAdd.js";
-
-/** What the notch says about itself, with zh/en picked once. */
-const pick = (language: string) => (zh: string, en: string) => (language === "en" ? en : zh);
 
 function NotchCount({ value }: { value: number }) {
   return value > 99
@@ -173,7 +170,7 @@ export function Notch() {
     foreground: document.visibilityState === "visible",
   };
   const t = translate(settings.language);
-  const n = pick(settings.language);
+  const p = phrases(settings.language);
   stackHoldRef.current = stackHold;
   const stackShown = cues.length > 0 && !folded && !expanded && !stackHold;
   const stackShownRef = useRef(stackShown);
@@ -336,7 +333,7 @@ export function Notch() {
     if (!stack.current.receive(cue)) return;
     arrivals.current.set(cue.key, Date.now());
     setFolded(false);
-    setAnnouncement(n(`TodoCue 提醒：${cue.title}`, `TodoCue reminder: ${cue.title}`));
+    setAnnouncement(p.cueReminder(cue.title));
     if (
       shouldDeferArrival({
         stackShown: stackShownRef.current,
@@ -723,19 +720,19 @@ export function Notch() {
     const task = latest(given);
     const { task: after } = await client.completeTask(task.id, { expectedVersion: task.version });
     showToast({
-      message: n(`已完成「${task.title}」`, `Completed “${task.title}”`),
+      message: p.completedTask(task.title),
       undo: { kind: "reopen", taskId: task.id, version: after.version },
     });
   }
   async function snoozeWithFeedback(task: Task) {
     await taskCommands.snooze(latest(task));
-    showToast({ message: n("将在 10 分钟后提醒", "Reminder set for 10 minutes from now") });
+    showToast({ message: t("notchSnoozed") });
   }
   /** The deadline may move with the plan, so the undo restores both. */
   async function tomorrowWithFeedback(task: Task) {
     const before = latest(task);
     const { task: after } = await taskCommands.tomorrow(before, tomorrow());
-    showToast({ message: n("已改期到明天", "Rescheduled to tomorrow"), undo: rescheduleUndo(before, after) });
+    showToast({ message: t("rescheduledTomorrow"), undo: rescheduleUndo(before, after) });
   }
   function undoToast(action: UndoAction) {
     clearTimeout(toastTimer.current);
@@ -843,8 +840,8 @@ export function Notch() {
   const countdown = next ? taskCountdown(next, now, settings.language) : null;
   const nextReason = runtime.board?.next.next?.group === "overdue" ? t("overdue")
     : runtime.board?.next.next?.group === "due_today" ? t("must")
-    : runtime.board?.next.next?.group === "scheduled_reached" ? n("已到计划时间", "Planned time reached")
-    : n("未安排", "Unscheduled");
+    : runtime.board?.next.next?.group === "scheduled_reached" ? t("plannedTimeReached")
+    : t("unscheduled");
   return (
     <motion.main
       className={`notch notch-${settings.notchPlacement} ${expanded || stackShown ? "notch-open" : ""}`}
@@ -874,10 +871,10 @@ export function Notch() {
           onClick={() => (stackShown ? openQuickLookFromStack() : focusQuickAdd())}
           aria-label={
             cues.length > 0
-              ? n(`${cues.length} 项提醒等你处理，今日剩余 ${remaining} 项，悬停或点击展开`, `${cues.length} reminders waiting, ${remaining} left today. Hover or click to open.`)
-              : !online ? n("TodoCue 离线，打开快览", "TodoCue is offline. Open quick look.")
-              : runtime.board ? n(`今日剩余 ${remaining} 项，打开快览`, `${remaining} left today. Open quick look.`)
-              : n("打开今天的快览", "Open today's quick look")
+              ? p.bandWaiting(cues.length, remaining)
+              : !online ? t("bandOffline")
+              : runtime.board ? p.bandRemaining(remaining)
+              : t("openQuickLook")
           }
         >
           <span className="notch-wing notch-wing-left">
@@ -956,10 +953,10 @@ export function Notch() {
                         <span>{toast.message}</span>
                         {toast.undo && (
                           <button onClick={() => undoToast(toast.undo!)} disabled={!online}>
-                            {n("撤销", "Undo")}
+                            {t("undo")}
                           </button>
                         )}
-                        <button className="notch-toast-close" onClick={() => setToast(null)} aria-label={n("关闭提示", "Dismiss")}>
+                        <button className="notch-toast-close" onClick={() => setToast(null)} aria-label={t("dismiss")}>
                           <Icon name="close" size={10} />
                         </button>
                       </motion.div>
@@ -970,7 +967,7 @@ export function Notch() {
                     <Mark />
                     <div>
                       <strong>
-                        {n("今天", "Today")}
+                        {t("notchToday")}
                       </strong>
                       <span>
                         {runtime.board &&
@@ -994,8 +991,8 @@ export function Notch() {
                       }
                     />
                     <span>{runtime.board?.today.remaining
-                      ? n(`还剩 ${runtime.board.today.remaining} 件`, `${runtime.board.today.remaining} left`)
-                      : runtime.board?.today.completed.length ? n("已清空", "All clear") : n("暂无待办", "Nothing planned")}</span>
+                      ? p.leftCount(runtime.board.today.remaining)
+                      : runtime.board?.today.completed.length ? t("allClear") : t("nothingPlanned")}</span>
                     </div>
                     <button
                       className="icon-button"
@@ -1014,7 +1011,7 @@ export function Notch() {
                       }}
                       aria-pressed={pinned}
                       aria-label={
-                        pinned ? n("取消固定快览", "Unpin quick look") : n("固定快览", "Pin quick look")
+                        pinned ? t("unpinQuickLook") : t("pinQuickLook")
                       }
                     >
                       <Icon name="pin" />
@@ -1024,14 +1021,14 @@ export function Notch() {
                     <p className="notch-notice">
                       {t("offline")}
                       <button onClick={() => void runtime.refresh()}>
-                        {n("重连", "Reconnect")}
+                        {t("reconnect")}
                       </button>
                     </p>
                   )}
                   {cues.length > 0 && (
-                    <section className="notch-pending" aria-label={n("待你回应", "Waiting for you")}>
+                    <section className="notch-pending" aria-label={t("waitingForYou")}>
                       <h3>
-                        {n("待你回应", "Waiting for you")} <span>{cues.length}</span>
+                        {t("waitingForYou")} <span>{cues.length}</span>
                       </h3>
                       <AnimatePresence initial={false}>
                         {cues.map((cue) => (
@@ -1095,7 +1092,7 @@ export function Notch() {
                           }
                         >
                           <span className="quiet-disc"><Icon name="snooze" size={10} /></span>
-                          {n("10 分钟后提醒", "Remind in 10 minutes")}
+                          {t("remindInTen")}
                         </button>
                         <button
                           className="pill secondary"
@@ -1105,7 +1102,7 @@ export function Notch() {
                           }
                         >
                           <span className="quiet-disc"><Icon name="tomorrow" size={10} /></span>
-                          {n("明天", "Tomorrow")}
+                          {t("tomorrow")}
                         </button>
                         <button
                           className="icon-button"
@@ -1153,7 +1150,7 @@ export function Notch() {
                                     <Icon name="snooze" size={13} />
                                   </button>
                                   <button className="icon-button" disabled={!online || saving}
-                                    aria-label={`${n("改期到明天", "Move to tomorrow")} ${task.title}`}
+                                    aria-label={`${t("moveToTomorrow")} ${task.title}`}
                                     onClick={() => void taskAction(() => tomorrowWithFeedback(task))}>
                                     <Icon name="tomorrow" size={13} />
                                   </button>
@@ -1168,8 +1165,8 @@ export function Notch() {
                   {!next && rows.length === 0 && (
                     <div className="notch-empty">
                       <span className="orange-disc"><Icon name={runtime.board?.today.completed.length ? "check" : "plus"} size={15} /></span>
-                      <div><strong>{runtime.board?.today.completed.length ? n("今天已清空", "All clear today") : n("今天还没有安排", "Nothing planned today")}</strong>
-                        <p>{n("在下方记一件事，回车就加到今天。", "Add a task below, then press Enter.")}</p></div>
+                      <div><strong>{runtime.board?.today.completed.length ? t("allClearToday") : t("nothingPlannedToday")}</strong>
+                        <p>{t("notchEmptyHint")}</p></div>
                     </div>
                   )}
                   {(runtime.board?.today.items.length ?? 0) >
@@ -1178,9 +1175,7 @@ export function Notch() {
                       className="text-button notch-more"
                       onClick={() => void openPanel()}
                     >
-                      {settings.language === "en"
-                        ? "See all tasks"
-                        : `还有 ${(runtime.board?.today.items.length ?? 0) - rows.length - (next ? 1 : 0)} 项，查看全部`}
+                      {p.seeAllTasks((runtime.board?.today.items.length ?? 0) - rows.length - (next ? 1 : 0))}
                     </button>
                   )}
                   <form
@@ -1225,7 +1220,7 @@ export function Notch() {
                       type="button"
                       disabled={!runtime.connection.online || saving}
                       onClick={focusQuickAdd}
-                      aria-label={settings.language === "en" ? "Focus quick add" : "输入任务"}
+                      aria-label={t("focusQuickAdd")}
                     >
                       <Icon name="plus" />
                     </button>
@@ -1245,20 +1240,12 @@ export function Notch() {
                         )
                           event.preventDefault();
                       }}
-                      placeholder={
-                        settings.language === "en"
-                          ? "Add to today, Enter to create"
-                          : "添加到今天，回车创建"
-                      }
-                      aria-label={
-                        settings.language === "en"
-                          ? "Quick add to today"
-                          : "快速添加到今天"
-                      }
+                      placeholder={t("notchQuickPlaceholder")}
+                      aria-label={t("quickAddToday")}
                       disabled={!runtime.connection.online}
                     />
-                    {saving ? <span className="quick-saving" role="status" aria-label={settings.language === "en" ? "Saving" : "正在保存"} />
-                      : quick.trim() && <button type="submit" className="notch-quick-submit" disabled={!runtime.connection.online} aria-label={settings.language === "en" ? "Create task" : "创建任务"}><Icon name="up" size={12} /></button>}
+                    {saving ? <span className="quick-saving" role="status" aria-label={t("saving")} />
+                      : quick.trim() && <button type="submit" className="notch-quick-submit" disabled={!runtime.connection.online} aria-label={t("createTask")}><Icon name="up" size={12} /></button>}
                     </div>
                     <button
                       className="pill secondary notch-open-all"
@@ -1266,7 +1253,7 @@ export function Notch() {
                       onClick={() => void openPanel()}
                     >
                       <span className="quiet-disc"><Icon name="open" size={10} /></span>
-                      {settings.language === "en" ? "View all" : "查看全部"}
+                      {t("viewAll")}
                     </button>
                   </form>
                 </>
@@ -1274,23 +1261,23 @@ export function Notch() {
                 <>
                   {cues.length > 1 && (
                     <div className="notch-stack-header">
-                      <strong>{n(`${cues.length} 件在等你`, `${cues.length} waiting for you`)}</strong>
+                      <strong>{p.stackWaiting(cues.length)}</strong>
                       {deferredCount > 0 && (
-                        <span className="notch-deferred">{n(`+${deferredCount} 条新提醒`, `+${deferredCount} new`)}</span>
+                        <span className="notch-deferred">{p.deferredNew(deferredCount)}</span>
                       )}
                       <span className="notch-stack-spacer" />
                       <button
                         className="notch-today-link"
                         onClick={openQuickLookFromStack}
-                        aria-label={n("打开今天的快览", "Open today's quick look")}
+                        aria-label={t("openQuickLook")}
                       >
-                        {n("今天", "Today")} <Icon name="chevron" size={8} />
+                        {t("notchToday")} <Icon name="chevron" size={8} />
                       </button>
                       <button
                         className="icon-button"
                         onClick={() => closeQuickLook("fold-button")}
-                        title={n("先收起，提醒仍留在刘海上", "Fold away; reminders stay on the notch")}
-                        aria-label={n("收起提醒，稍后可从快览查看", "Fold reminders away. Review them in quick look.")}
+                        title={t("foldTitle")}
+                        aria-label={t("foldLabel")}
                       >
                         <Icon name="close" size={10} />
                       </button>
@@ -1319,9 +1306,9 @@ export function Notch() {
                     <button
                       className="notch-fold-row"
                       onClick={openQuickLookFromStack}
-                      aria-label={n(`还有 ${folding} 件提醒，在快览里查看`, `${folding} more reminders, see them in the quick look`)}
+                      aria-label={p.moreRemindersLabel(folding)}
                     >
-                      {n(`还有 ${folding} 件 · 在快览里查看`, `${folding} more · see in quick look`)} <Icon name="chevron" size={9} />
+                      {p.moreRemindersText(folding)} <Icon name="chevron" size={9} />
                     </button>
                   )}
                 </>
@@ -1466,22 +1453,23 @@ function CueCard({
   onAnswer: (action: "complete" | "snooze" | "pause_today") => void;
   onFold: () => void;
 }) {
-  const n = pick(language);
+  const t = translate(language);
+  const p = phrases(language);
   const reduced = useReducedMotion();
   const meta = cueMeta(cue, now, language);
   const periodic = !!cue.periodic;
   // A habit cue left unanswered for a while turns warm so it reads as "overdue", not as wallpaper.
   const metaClass = `cue-meta ${cue.periodic && overdueMinutes(cue.periodic, now) >= OVERDUE_WARN_MINUTES ? "is-late" : ""}`;
   const repeat = cue.repeats > 1 && (
-    <span className="cue-repeat" aria-label={n(`已累计 ${cue.repeats} 次未完成`, `${cue.repeats} unanswered`)}>×{cue.repeats}</span>
+    <span className="cue-repeat" aria-label={p.unansweredRepeats(cue.repeats)}>×{cue.repeats}</span>
   );
   const more = periodic && (
     <button
       className="icon-button cue-more"
       onClick={() => onAnswer("pause_today")}
       disabled={disabled}
-      title={n("今天暂停", "Pause today")}
-      aria-label={n("今天暂停", "Pause today")}
+      title={t("pause")}
+      aria-label={t("pause")}
     >
       <Icon name="more" size={14} />
     </button>
@@ -1496,7 +1484,7 @@ function CueCard({
       className={`cue-item ${featured ? "cue-card" : "cue-row"} ${completing ? "completing" : ""}`}
       data-cue-id={cue.id}
       role="group"
-      aria-label={n(`TodoCue 提醒：${cue.title}`, `TodoCue reminder: ${cue.title}`)}
+      aria-label={p.cueReminder(cue.title)}
     >
       {featured ? (
         <>
@@ -1504,11 +1492,11 @@ function CueCard({
             <CueDisc arrivedAt={arrivedAt} size={46} reduced={!!reduced} />
             <div className="cue-card-text">
               <div className="cue-card-kicker">
-                <span>{n("轻轻 Cue 你一下", "A little cue for you")}</span>
-                {cue.late && <em>{n("· 刚才错过了", "· A little late")}</em>}
+                <span>{t("cueKicker")}</span>
+                {cue.late && <em>{t("cueLate")}</em>}
                 {repeat}
               </div>
-              <button className="cue-title" onClick={onOpen} aria-label={n(`打开提醒任务 ${cue.title}`, `Open ${cue.title}`)}>
+              <button className="cue-title" onClick={onOpen} aria-label={p.openCue(cue.title)}>
                 {cue.title}
               </button>
               <p className={metaClass}>{meta}</p>
@@ -1516,20 +1504,20 @@ function CueCard({
             <button
               className="icon-button cue-fold"
               onClick={onFold}
-              title={n("先收起，提醒仍留在刘海上", "Fold away; reminders stay on the notch")}
-              aria-label={n("收起提醒，稍后可从快览查看", "Fold reminders away. Review them in quick look.")}
+              title={t("foldTitle")}
+              aria-label={t("foldLabel")}
             >
               <Icon name="close" size={11} />
             </button>
           </div>
           <div className="cue-actions">
-            <button className="pill" onClick={() => onAnswer("complete")} disabled={disabled} aria-label={n("完成提醒任务", "Complete reminder")}>
+            <button className="pill" onClick={() => onAnswer("complete")} disabled={disabled} aria-label={t("completeReminder")}>
               <span className="orange-disc"><Icon name="check" /></span>
-              {periodic ? n("完成本次", "Done this time") : n("完成啦", "Done")}
+              {periodic ? t("doneThisTime") : t("done")}
             </button>
-            <button className="pill secondary" onClick={() => onAnswer("snooze")} disabled={disabled} aria-label={n("Cue 提醒延后 10 分钟", "Snooze Cue for 10 minutes")}>
+            <button className="pill secondary" onClick={() => onAnswer("snooze")} disabled={disabled} aria-label={t("snoozeCue")}>
               <span className="quiet-disc"><Icon name="snooze" size={10} /></span>
-              {n("10 分钟后", "In 10 minutes")}
+              {t("snooze")}
             </button>
             {more}
             <span className="cue-actions-end">
@@ -1542,7 +1530,7 @@ function CueCard({
           <span className={`cue-glyph ${periodic ? "is-periodic" : ""}`} aria-hidden="true">
             {periodic ? <Mark /> : <Icon name="clock" size={13} />}
           </span>
-          <button className="cue-title" onClick={onOpen} aria-label={n(`打开提醒任务 ${cue.title}`, `Open ${cue.title}`)}>
+          <button className="cue-title" onClick={onOpen} aria-label={p.openCue(cue.title)}>
             <strong>{cue.title}</strong>
             <span className={metaClass}>{meta}</span>
           </button>
@@ -1556,8 +1544,8 @@ function CueCard({
                 className="icon-button"
                 onClick={() => onAnswer("snooze")}
                 disabled={disabled}
-                title={n("10 分钟后", "In 10 minutes")}
-                aria-label={n("Cue 提醒延后 10 分钟", "Snooze Cue for 10 minutes")}
+                title={t("snooze")}
+                aria-label={t("snoozeCue")}
               >
                 <Icon name="snooze" size={13} />
               </button>
@@ -1565,7 +1553,7 @@ function CueCard({
                 className="orange-disc cue-complete"
                 onClick={() => onAnswer("complete")}
                 disabled={disabled}
-                aria-label={periodic ? n("完成本次", "Done this time") : n("完成提醒任务", "Complete reminder")}
+                aria-label={periodic ? t("doneThisTime") : t("completeReminder")}
               >
                 <Icon name="check" size={12} />
               </button>
