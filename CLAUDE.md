@@ -113,11 +113,16 @@ helper's exact JSON contract, and Swift decoding tests are written against these
   (`runtime_subscribe`) as Tauri events. In a plain browser (`desktop:dev`) the same calls go to a Vite proxy
   at `/__runtime/v1`, which is what makes the UI testable without Tauri. `native` (from `bridge.ts`) tells
   the two apart.
-- **`bridge.ts` ↔ `src-tauri/src/lib.rs` is a hand-kept contract**: command names, argument names (Rust
-  `snake_case` args arrive as camelCase in JS) and event names (`panel:revealed`, `notch:collapse`,
-  `notch:pointer`, `route:reveal`, …). Change both sides together; a missing command is tolerated by some
-  front-end fallbacks, which can hide a rename.
-- **Rust host** (`src-tauri/src`): `lib.rs` (commands, tray, windows, pointer polling), `platform.rs` (macOS
+- **`bridge.ts` ↔ the Rust host is a hand-kept contract**: command names (registered in one list in
+  `src-tauri/src/commands.rs`), argument names (Rust `snake_case` args arrive as camelCase in JS) and event names
+  (`panel:revealed`, `notch:collapse`, `notch:pointer`, `route:reveal`, …). Change both sides together; a missing
+  command is tolerated by some front-end fallbacks, which can hide a rename. `test/tauri-commands.test.ts` checks
+  that the invoked and registered names are the same set.
+- **Rust host** (`src-tauri/src`): `lib.rs` (shared `Desktop` state and `run()`: plugins, setup, window
+  events), `commands.rs` (command registration and the window-less commands), `panel.rs` (panel window: fit,
+  show/hide/fades, resize), `notch.rs` (notch state, `notch_present`, placement and the host pointer loop),
+  `tray.rs`, `routing.rs` (`todocue://` targets and reveal), `settings.rs`, `data_home.rs`, `away_watch.rs`,
+  `platform.rs` (macOS
   glass/Spaces/click monitors, Windows virtual-desktop/activation), `notch_geometry.rs` / `panel_geometry.rs` /
   `panel_fade.rs` (pure logic kept testable), `export.rs`, `host_tray.rs`, `macos_home.rs` / `windows_home.rs` (data-directory
   selection and per-directory routing), `apple_sync.rs` (starts and restarts the macOS `TodoCueAppleSync` helper, relays
@@ -127,8 +132,8 @@ helper's exact JSON contract, and Swift decoding tests are written against these
 - **Platform differences go through `src/platform.ts`** (`platform`, `isPrimaryModifier`, `isSubmitChord`,
   `formatShortcut`). macOS shortcuts accept **⌘ only** (Ctrl+N/F/Z mean other things in text fields); Windows
   accepts Ctrl only. Do not sniff the user agent elsewhere.
-- **State in key handlers must not be closure-captured.** `Panel.tsx` registers its keyboard handler once and
-  reads current state through refs (`shortcuts.ts`); a handler capturing `saving`/`toast` once made ⌘Z silently
+- **State in key handlers must not be closure-captured.** The panel registers its keyboard handler once
+  (`PanelShortcuts.ts`) and reads current state through refs (`shortcuts.ts`); a handler capturing `saving`/`toast` once made ⌘Z silently
   fail. Menu commands likewise re-resolve the task (`taskLookup.ts`) so a menu left open still writes the current
   `version`.
 - **Feedback and undo go through one toast slot** (`toast.ts` / `useToasts.ts`: errors auto-dismiss, undo covers
@@ -137,8 +142,9 @@ helper's exact JSON contract, and Swift decoding tests are written against these
 - Motion values come from `tokens.ts` and `motionKit.tsx` (SwiftUI `spring(response, dampingFraction)` converted
   to stiffness/damping); every animation must also honour `useReducedMotion`. The design language is "Dial":
   `docs/design/dial.md`.
-- UI copy is Chinese/English inline pairs (`language === "en" ? … : …`) plus shared keys in `i18n.ts`; user task
-  content is never translated.
+- UI copy: the panel and notch (`Panel*.tsx`, `Notch*.tsx`) take every string from `i18n.ts` (`translate` for
+  plain keys, `phrases` for templates), and `test/i18n.test.ts` pins each key's wording in both languages; other
+  modules still carry inline `language === "en" ? … : …` pairs. User task content is never translated.
 
 ### Legacy SwiftUI client
 
