@@ -360,6 +360,27 @@ pub fn fullscreen(window: &WebviewWindow) -> bool {
 }
 
 #[cfg(windows)]
+fn click_through_overlay(ex_style: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{WS_EX_LAYERED, WS_EX_TRANSPARENT};
+    let mask = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+    ex_style & mask == mask
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn fullscreen_detection_skips_only_click_through_layered_windows() {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let overlay = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+    assert!(click_through_overlay(overlay));
+    assert!(click_through_overlay(
+        overlay | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0
+    ));
+    assert!(!click_through_overlay(WS_EX_LAYERED.0 | WS_EX_TOPMOST.0));
+    assert!(!click_through_overlay(WS_EX_TRANSPARENT.0));
+    assert!(!click_through_overlay(0));
+}
+
+#[cfg(windows)]
 pub fn fullscreen_monitor(target: windows::Win32::Graphics::Gdi::HMONITOR) -> bool {
     use windows::Win32::{
         Foundation::RECT,
@@ -396,6 +417,10 @@ pub fn fullscreen_monitor(target: windows::Win32::Graphics::Gdi::HMONITOR) -> bo
             if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class.as_str()) { continue; }
             let mut rect = RECT::default();
             if GetWindowRect(hwnd, &mut rect).is_ok() && center_x >= rect.left && center_x < rect.right && center_y >= rect.top && center_y < rect.bottom {
+                // Cursor and annotation overlays can span the monitor. Check the app underneath.
+                if click_through_overlay(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32) {
+                    continue;
+                }
                 candidate = Some(hwnd);
                 break;
             }
