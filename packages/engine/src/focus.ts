@@ -6,7 +6,6 @@ import type { SqliteDatabase } from "./db.js";
 import type { TaskEngine } from "./engine.js";
 
 const SESSION_KEY = "focus.session";
-const SPENT_PREFIX = "focus.spent:";
 export const MAX_FOCUS_MINUTES = 1440;
 
 interface Session {
@@ -63,8 +62,14 @@ function read(db: SqliteDatabase): Sessions {
 
 function taskFor(db: SqliteDatabase, taskId: string | null): FocusTask | undefined {
   if (!taskId) return undefined;
-  return db.prepare(`SELECT title, status, estimate_minutes AS estimateMinutes, COALESCE(CAST(value AS INTEGER), 0) AS spentMs
-    FROM tasks LEFT JOIN settings ON settings.key = ? WHERE tasks.id = ?`).get(SPENT_PREFIX + taskId, taskId) as FocusTask | undefined;
+  return db.prepare(`SELECT title, status, estimate_minutes AS estimateMinutes, COALESCE(focus_spent_ms, 0) AS spentMs
+    FROM tasks LEFT JOIN task_stats ON task_stats.task_id = tasks.id WHERE tasks.id = ?`).get(taskId) as FocusTask | undefined;
+}
+
+/** Adds focused time to a task (or, with `trash_`, to a deleted one) in `task_stats`. */
+function addSpent(db: SqliteDatabase, prefix: "" | "trash_", taskId: string, ms: number): void {
+  db.prepare(`INSERT INTO ${prefix}task_stats (task_id, focus_spent_ms) VALUES (?, ?)
+    ON CONFLICT(task_id) DO UPDATE SET focus_spent_ms = focus_spent_ms + excluded.focus_spent_ms`).run(taskId, Math.max(0, Math.round(ms)));
 }
 
 function deadline(session: Session): number | null {
@@ -174,7 +179,7 @@ export class FocusStore {
   private finish(sessions: Sessions, session: Session, now: number, reason: Finished["reason"]) {
     const elapsedMs = elapsed(session, now);
     const task = taskFor(this.engine.db, session.taskId);
-    if (task) this.engine.setSetting(SPENT_PREFIX + session.taskId, String(task.spentMs + elapsedMs));
+    if (task && session.taskId) addSpent(this.engine.db, "", session.taskId, elapsedMs);
     sessions.active = null;
     sessions.last = {
       ...session, runningSince: null, elapsedMs, reason, endedAt: now,
@@ -243,10 +248,7 @@ export class FocusStore {
       const due = deadline(session);
       if (session.taskId && !task) {
         const trash = this.engine.db.prepare("SELECT deleted_at FROM trash_tasks WHERE id = ?").get(session.taskId) as { deleted_at: string } | undefined;
-        if (trash) {
-          const key = "trash." + SPENT_PREFIX + session.taskId;
-          this.engine.setSetting(key, String(Number(this.engine.getSetting(key)) + elapsed(session, Date.parse(trash.deleted_at))));
-        }
+        if (trash) addSpent(this.engine.db, "trash_", session.taskId, elapsed(session, Date.parse(trash.deleted_at)));
         sessions.active = null;
       } else if (session.taskId && task?.status !== "todo") this.finish(sessions, session, now, "task");
       else if (due !== null && now >= due) this.finish(sessions, session, due, "elapsed");
@@ -260,10 +262,10 @@ export class FocusStore {
     const spentMinutes: Record<string, number> = {};
     const active = read(this.engine.db).active;
     const now = this.engine.now().getTime();
-    const rows = this.engine.db.prepare(`SELECT id, estimate_minutes, value FROM tasks
-      LEFT JOIN settings ON settings.key = ? || tasks.id
-      WHERE estimate_minutes IS NOT NULL OR value IS NOT NULL OR tasks.id = ?`);
-    for (const row of rows.iterate(SPENT_PREFIX, active?.taskId ?? null) as Iterable<{ id: string; estimate_minutes: number | null; value: string | null }>) {
+    const rows = this.engine.db.prepare(`SELECT id, estimate_minutes, focus_spent_ms AS value FROM tasks
+      LEFT JOIN task_stats ON task_stats.task_id = tasks.id
+      WHERE estimate_minutes IS NOT NULL OR focus_spent_ms > 0 OR tasks.id = ?`);
+    for (const row of rows.iterate(active?.taskId ?? null) as Iterable<{ id: string; estimate_minutes: number | null; value: number | null }>) {
       if (row.estimate_minutes !== null) estimates[row.id] = row.estimate_minutes;
       const total = Number(row.value) + (row.id === active?.taskId ? elapsed(active, now) : 0);
       if (total > 0) spentMinutes[row.id] = Math.round(total / 600) / 100;

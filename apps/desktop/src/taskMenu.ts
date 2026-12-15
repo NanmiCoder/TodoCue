@@ -115,8 +115,8 @@ export function deleteConfirmText(language: string) {
   return {
     title: en ? "Delete this task?" : "删除这个任务？",
     body: en
-      ? "Move this task to Trash. You can restore it and its attachments from Data protection."
-      : "任务将移入回收站，可在「数据保护」中恢复任务及附件。",
+      ? "Move this task to Trash. You can restore it and its attachments from Data protection within 7 days."
+      : "任务将移入回收站，7 天内可在「数据保护」中恢复任务及附件。",
     confirm: en ? "Delete task" : "删除任务",
     cancel: en ? "Cancel" : "取消",
   };

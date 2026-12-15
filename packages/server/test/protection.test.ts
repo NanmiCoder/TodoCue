@@ -89,26 +89,28 @@ it("preserves task metadata across deletion and requires the current version to 
   const { task } = engine.createTask({ title: "Meeting" });
   const url = `/v1/trash/${task.id}`;
   const purge = (payload: Record<string, unknown>) => app.inject({ method: "DELETE", url, headers, payload });
-  const settings = {
-    [`focus.spent:${task.id}`]: "18000",
-    [`planner.deferrals.${task.id}`]: "4",
-    [`checklists.task.${task.id}`]: JSON.stringify({ version: 1, items: [], subtaskIds: [] }),
-  };
-  for (const [key, value] of Object.entries(settings)) engine.setSetting(key, value);
+  const meta = (prefix = "") => ({
+    stats: engine.db.prepare(`SELECT focus_spent_ms, planner_deferrals FROM ${prefix}task_stats WHERE task_id = ?`).get(task.id),
+    checklist: engine.db.prepare(`SELECT version, items, subtask_ids FROM ${prefix}task_checklists WHERE task_id = ?`).get(task.id),
+  });
+  engine.db.prepare("INSERT INTO task_stats (task_id, focus_spent_ms, planner_deferrals) VALUES (?, 18000, 4)").run(task.id);
+  engine.db.prepare("INSERT INTO task_checklists (task_id, version, items, subtask_ids) VALUES (?, 1, '[]', '[]')").run(task.id);
+  const original = meta();
   engine.deleteTask(task.id);
   expect((await status()).trash).toMatchObject([{ id: task.id, version: task.version }]);
-  for (const key of Object.keys(settings)) expect(engine.getSetting(key)).toBeNull();
+  expect(meta()).toEqual({ stats: undefined, checklist: undefined });
+  expect(meta("trash_")).toEqual(original);
   const backup = (await post("/v1/backups", {})).json().backup;
   expect((await post(`/v1/backups/${backup.id}/restore`, { confirm: true, revision: (await status()).revision })).statusCode).toBe(200);
   const version = (await status()).trash[0].version;
   expect((await post(`${url}/restore`, { expectedVersion: task.version })).statusCode).toBe(409);
   const restored = (await post(`${url}/restore`, { expectedVersion: version })).json().task;
   expect(restored.id).toBe(task.id);
-  for (const [key, value] of Object.entries(settings)) expect(engine.getSetting(key)).toBe(value);
+  expect(meta()).toEqual(original);
   engine.deleteTask(task.id);
   expect((await purge({ expectedVersion: restored.version })).statusCode).toBe(400);
   expect((await purge({ expectedVersion: version, confirm: true })).statusCode).toBe(409);
   expect((await purge({ expectedVersion: restored.version, confirm: true })).statusCode).toBe(200);
   expect((await status()).trash).toEqual([]);
-  for (const key of Object.keys(settings)) expect(engine.getSetting("trash." + key)).toBeNull();
+  expect(meta("trash_")).toEqual({ stats: undefined, checklist: undefined });
 });

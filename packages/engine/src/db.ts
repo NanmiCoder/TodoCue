@@ -3,6 +3,27 @@ import fs from "node:fs";
 import path from "node:path";
 
 export type SqliteDatabase = Database.Database;
+export type SqliteStatement = Database.Statement;
+
+/**
+ * Reuses prepared statements by SQL text instead of compiling them on every call.
+ * A cached statement that is still being iterated (`busy`) is never handed out
+ * twice: that caller gets a fresh, uncached statement instead. Callers must not
+ * switch a cached statement's mode (pluck/raw/expand/safeIntegers).
+ */
+export function statementCache(db: SqliteDatabase, limit = 256): (source: string) => SqliteStatement {
+  const cache = new Map<string, SqliteStatement>();
+  return (source) => {
+    const cached = cache.get(source);
+    if (cached && !cached.busy) return cached;
+    const statement = db.prepare(source);
+    if (!cached) {
+      if (cache.size >= limit) cache.delete(cache.keys().next().value!);
+      cache.set(source, statement);
+    }
+    return statement;
+  };
+}
 
 export interface Migration {
   version: number;
@@ -184,6 +205,68 @@ export const migrations: Migration[] = [
           context TEXT NOT NULL
         );
       `);
+    },
+  },
+  {
+    version: 6,
+    // These objects used to be created at runtime by the HTTP layer; IF NOT EXISTS keeps
+    // databases that already have them valid.
+    name: "workflow_wait_and_toast_actions",
+    up(db) {
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS close_task_workflow_wait AFTER UPDATE OF status ON tasks
+          WHEN NEW.status <> 'todo'
+          BEGIN
+            UPDATE task_workflows SET wait_data = NULL, version = version + 1
+            WHERE task_id = NEW.id AND wait_data IS NOT NULL;
+          END;
+        CREATE TABLE IF NOT EXISTS toast_actions (
+          kind TEXT NOT NULL, target TEXT NOT NULL, version INTEGER NOT NULL, reminder TEXT NOT NULL, round INTEGER,
+          complete TEXT UNIQUE NOT NULL, snooze10 TEXT UNIQUE NOT NULL, snooze60 TEXT UNIQUE NOT NULL,
+          issued INTEGER NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY (kind, target)
+        );
+      `);
+    },
+  },
+  {
+    version: 7,
+    // Per-task checklists, focus time and planner deferrals move out of `settings` keys
+    // (checklists.task.<id>, focus.spent:<id>, planner.deferrals.<id>, and their trash.* copies)
+    // into tables that follow the task, like attachments and reminders do.
+    name: "task_checklists_and_stats",
+    up(db) {
+      const twin = (prefix: "" | "trash_") => `
+        CREATE TABLE ${prefix}task_checklists (
+          task_id TEXT PRIMARY KEY REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          items TEXT NOT NULL,
+          subtask_ids TEXT NOT NULL
+        );
+        CREATE TABLE ${prefix}task_stats (
+          task_id TEXT PRIMARY KEY REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,
+          focus_spent_ms INTEGER NOT NULL DEFAULT 0,
+          planner_deferrals INTEGER NOT NULL DEFAULT 0
+        );`;
+      db.exec(twin("") + twin("trash_"));
+      for (const [prefix, key] of [["", ""], ["trash_", "trash."]] as const) {
+        const checklist = `${key}checklists.task.`;
+        db.prepare(`INSERT INTO ${prefix}task_checklists (task_id, version, items, subtask_ids)
+          SELECT substr(key, ${checklist.length + 1}), coalesce(json_extract(value, '$.version'), 0),
+            json_extract(value, '$.items'), json_extract(value, '$.subtaskIds')
+          FROM settings
+          -- CASE, not AND: SQLite may evaluate json_type before json_valid, and json_type raises on bad JSON.
+          WHERE key GLOB ? AND CASE WHEN json_valid(value)
+            THEN json_type(value, '$.items') = 'array' AND json_type(value, '$.subtaskIds') = 'array' ELSE 0 END
+            AND substr(key, ${checklist.length + 1}) IN (SELECT id FROM ${prefix}tasks)`).run(`${checklist}*`);
+        const spent = `${key}focus.spent:`, deferrals = `${key}planner.deferrals.`;
+        db.prepare(`INSERT INTO ${prefix}task_stats (task_id, focus_spent_ms, planner_deferrals)
+          SELECT id,
+            coalesce((SELECT max(0, CAST(value AS INTEGER)) FROM settings WHERE key = ? || id), 0),
+            coalesce((SELECT max(0, CAST(value AS INTEGER)) FROM settings WHERE key = ? || id), 0)
+          FROM ${prefix}tasks
+          WHERE EXISTS (SELECT 1 FROM settings WHERE key IN (? || id, ? || id))`).run(spent, deferrals, spent, deferrals);
+        for (const old of [checklist, spent, deferrals]) db.prepare("DELETE FROM settings WHERE key GLOB ?").run(`${old}*`);
+      }
     },
   },
 ];

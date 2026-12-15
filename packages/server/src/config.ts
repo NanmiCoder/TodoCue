@@ -71,17 +71,4 @@ export function loadOrCreateToken(paths: RuntimePaths, generate: () => string): 
   return token;
 }
 
-export function writeSecretJson(file: string, data: unknown): void {
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
-  fs.chmodSync(tmp, 0o600);
-  fs.renameSync(tmp, file);
-}
-
-export function readJsonFile<T>(file: string): T | null {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
-  } catch {
-    return null;
-  }
-}
+export { readJsonFile, writeSecretJson } from "@todocue/engine";

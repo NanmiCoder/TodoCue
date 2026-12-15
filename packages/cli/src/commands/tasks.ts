@@ -228,7 +228,7 @@ export function registerTaskCommands(program: Command, ctx: Ctx): void {
   program
     .command("delete <id>")
     .alias("rm")
-    .description("move a task to the recycle bin (use cancel to keep it in task history)")
+    .description("move a task to the recycle bin for 7 days (use cancel to keep it in task history)")
     .option("--expect <version>", "expected version")
     .action(async (id: string, opts) => {
       const res = await ctx.client().deleteTask(id, versionGuard(opts.expect));

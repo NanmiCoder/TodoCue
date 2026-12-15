@@ -3,7 +3,7 @@ import { makeEngine } from "./helpers.js";
 
 function setup(options: Parameters<typeof makeEngine>[0] = {}) {
   const env = makeEngine(options);
-  onTestFinished(() => env.db.close());
+  onTestFinished(() => { env.db.close(); });
   return env;
 }
 

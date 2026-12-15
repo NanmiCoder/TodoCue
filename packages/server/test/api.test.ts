@@ -26,6 +26,13 @@ describe("local api", () => {
     expect(health.status).toBe(200);
   });
 
+  it("accepts the token only in the Authorization header, never in the URL", async () => {
+    const res = await fetch(`${rt.baseUrl}/v1/today?token=${encodeURIComponent(rt.token)}`);
+    expect(res.status).toBe(401);
+    const ok = await fetch(`${rt.baseUrl}/v1/today`, { headers: { authorization: `Bearer ${rt.token}` } });
+    expect(ok.status).toBe(200);
+  });
+
   it("creates, lists, updates, completes with version checks", async () => {
     const { task } = await client.createTask({ title: "写周报", dueDate: "2026-09-07", priority: "high" });
     expect(task.version).toBe(1);

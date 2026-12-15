@@ -14,7 +14,7 @@ TodoCue combines a local TypeScript runtime with a shared React/Tauri desktop cl
 
 ## Build, Test, and Development Commands
 
-Use Node 24+; native development requires macOS 14+ and Xcode 26 / Swift 6. Run commands from the repository root.
+Use Node 24+; native development requires macOS 14+ and Xcode 26 / Swift 6. On Windows, `npm ci` also needs the MSVC C++ build tools (Visual Studio Build Tools, "Desktop development with C++"): `better-sqlite3` compiles from source on install. Run commands from the repository root.
 
 - `npm ci`: install locked workspace dependencies.
 - `npm run build`: compile TypeScript packages into `dist/`.
@@ -22,7 +22,7 @@ Use Node 24+; native development requires macOS 14+ and Xcode 26 / Swift 6. Run 
 - `npm test` / `npm run test:watch`: run Vitest once or continuously.
 - `swift test --package-path apps/macos`: run native tests.
 - `npm run macos:build` / `npm run macos:dmg`: create app bundles or a standalone DMG in `apps/macos/build/`.
-- `npm run check`: run the build, Vitest, release-script tests, smoke checks, and release validation.
+- `npm run check`: run the build, typecheck (sources and tests), Vitest, release-script tests, smoke checks, and release validation.
 - `npm run check:macos`: run those checks plus Swift tests.
 
 ## Coding Style & Naming Conventions

@@ -14,6 +14,7 @@ import { assertDate, assertTimezone, localDateOf } from "./time.js";
 const tables = {
   series: 1, tasks: 1, reminders: 1, attachments: 2, periodic_reminders: 4, periodic_occurrences: 4,
   trash_tasks: 5, trash_reminders: 5, trash_attachments: 5, task_workflows: 5, trash_workflows: 5,
+  task_checklists: 7, task_stats: 7, trash_task_checklists: 7, trash_task_stats: 7,
 };
 
 function check(condition: unknown): asserts condition {
@@ -146,7 +147,7 @@ export function restoreSnapshot(engine: TaskEngine, file: string, verifyUnchange
           OR task_id IS NULL OR task_id NOT IN (SELECT id FROM trash_tasks)`).get());
       validateTasks(db, "");
       validateTasks(db, "trash_");
-      restoreTaskSettings(snapshot, db);
+      restoreTaskSettings(snapshot, db, schema);
       for (const row of db.prepare("SELECT * FROM series").iterate() as Iterable<SeriesRow>) {
         Series.parse(seriesFromRow(row));
         assertTimezone(row.timezone);
@@ -173,9 +174,7 @@ export function restoreSnapshot(engine: TaskEngine, file: string, verifyUnchange
       resetPeriodic(engine, version);
       db.prepare("UPDATE list_ordering SET groups = ?, revision = ?, undo = NULL").run(ordering.groups, version);
       db.exec("DELETE FROM idempotency");
-      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'toast_actions'").get()) {
-        db.exec("DELETE FROM toast_actions");
-      }
+      db.exec("DELETE FROM toast_actions");
       engine.ensureSeriesInstances();
       engine.emit("day.changed", engine.today());
       engine.emit("focus.updated");

@@ -3,6 +3,10 @@
   "compilerOptions": {
     "composite": false,
     "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    // Tests run on Node 24 and may use ES2024 APIs (Promise.withResolvers); shipped packages stay on ES2023.
+    "lib": ["ES2024"],
     "paths": {
       "@todocue/shared": [
         "./packages/shared/src/index.ts"

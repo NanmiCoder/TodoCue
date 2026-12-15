@@ -106,6 +106,7 @@ export class Scheduler {
     this.running = true;
     this.engine.ensureSeriesInstances();
     this.requeueFailed("startup");
+    this.maintain();
     this.unsubscribe = this.engine.onEvent(({ type }) => {
       if (type !== "reminder.updated" && type !== "periodic.created" && type !== "periodic.updated"
         && type !== "task.updated" && type !== "task.deleted") return;
@@ -224,6 +225,7 @@ export class Scheduler {
       this.lastDate = today;
       this.engine.emit("day.changed", today);
       this.log(`day changed to ${today}; generated ${n} recurring instances`);
+      this.maintain();
     }
 
     try {
@@ -235,6 +237,16 @@ export class Scheduler {
       // Measured from the end of the pass: a slow delivery (several 15s helper timeouts in a row)
       // must not look like the machine slept and flip periodic reminders into "expired".
       this.lastObservedAt = this.engine.now().getTime();
+    }
+  }
+
+  /** Daily housekeeping; a failure is logged and never blocks reminder delivery. */
+  private maintain(): void {
+    try {
+      const { idempotency, trash } = this.engine.maintain();
+      if (idempotency || trash) this.log(`maintenance: pruned ${idempotency} idempotency record(s), purged ${trash} trashed task(s)`);
+    } catch (error) {
+      this.log(`maintenance failed: ${(error as Error).stack ?? String(error)}`);
     }
   }
 
@@ -253,7 +265,7 @@ export class Scheduler {
   }
 
   private supplemental(state: Deliveries, nowMs: number) {
-    const rows = this.engine.db.prepare(`SELECT r.*, t.priority, t.version FROM reminders r CROSS JOIN tasks t ON t.id = r.task_id
+    const rows = this.engine.statement(`SELECT r.*, t.priority, t.version FROM reminders r CROSS JOIN tasks t ON t.id = r.task_id
       WHERE t.status = 'todo' AND t.reminder_at = r.fire_at AND
         ((r.status = 'pending' AND t.priority = 'medium' AND r.fire_at > ?)
           OR r.id IN (SELECT key FROM json_each(?)))`).all(new Date(nowMs).toISOString(), JSON.stringify(state)) as
@@ -288,7 +300,7 @@ export class Scheduler {
     let next = this.engine.nextReminderAtMs();
     if (policy.busy && next <= now.getTime()) {
       next = Infinity;
-      const rows = this.engine.db.prepare(`SELECT r.id, r.fire_at, r.next_attempt_at, t.priority FROM reminders r
+      const rows = this.engine.statement(`SELECT r.id, r.fire_at, r.next_attempt_at, t.priority FROM reminders r
         JOIN tasks t ON t.id = r.task_id WHERE r.status = 'pending'`).iterate() as
         Iterable<Pick<ReminderRow, "id" | "fire_at" | "next_attempt_at"> & Pick<Task, "priority">>;
       for (const row of rows) {

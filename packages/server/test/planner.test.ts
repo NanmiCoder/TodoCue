@@ -81,6 +81,16 @@ it("uses one wake, stores the next local workday across DST and never shows task
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("fires within a minute of waking when the machine slept through the reminder time", async () => {
+  const { patch, clock, notifier } = fixture();
+  await patch({ enabled: true, time: "20:30", weekdays: [1, 2, 3, 4, 5] });
+  await vi.advanceTimersByTimeAsync(30_000);
+  clock.advance(3 * 3_600_000 + 5 * 60_000); // asleep past 20:30: the wall clock moved, monotonic timers did not
+  expect(notifier.delivered).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(notifier.delivered).toHaveLength(1);
+});
+
 it("catches a persisted runtime wake once, never a missed previous day", async () => {
   const { patch, restart, notifier, read } = fixture();
   await patch({ enabled: true });
@@ -116,5 +126,5 @@ it("counts only committed forward local date changes and forgets deleted tasks",
   expect((await read()).deferrals).toEqual({ [task.id]: 2 });
   engine.deleteTask(task.id);
   expect((await read()).deferrals).toEqual({});
-  expect(engine.getSetting(`planner.deferrals.${task.id}`)).toBeNull();
+  expect(engine.db.prepare("SELECT 1 FROM task_stats WHERE task_id = ?").get(task.id)).toBeUndefined();
 });

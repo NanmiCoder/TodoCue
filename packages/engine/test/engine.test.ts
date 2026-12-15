@@ -25,6 +25,21 @@ describe("tasks", () => {
     expect(updated.scheduledAt).toBe("2026-09-08T07:00:00.000Z");
   });
 
+  it("matches LIKE wildcards in a search literally", () => {
+    const { engine } = makeEngine();
+    engine.createTask({ title: "完成 50% 进度" });
+    engine.createTask({ title: "500 元报销" });
+    engine.createTask({ title: "a_b", notes: "back\\slash" });
+    engine.createTask({ title: "axb" });
+    const titles = (q: string) => engine.listTasks({ q }).map((task) => task.title).sort();
+    expect(titles("50%")).toEqual(["完成 50% 进度"]);
+    expect(titles("_")).toEqual(["a_b"]);
+    expect(titles("a_b")).toEqual(["a_b"]);
+    expect(titles("%")).toEqual(["完成 50% 进度"]);
+    expect(titles("\\")).toEqual(["a_b"]);
+    expect(titles("50")).toEqual(["500 元报销", "完成 50% 进度"]);
+  });
+
   it("enforces version checks", () => {
     const { engine } = makeEngine();
     const { task } = engine.createTask({ title: "a" });

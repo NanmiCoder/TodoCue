@@ -5,6 +5,7 @@ import { ErrorCodes, TodoCueError } from "@todocue/shared";
 import { ensureBackupDirectory } from "./db.js";
 import type { TaskEngine } from "./engine.js";
 import { restoreSnapshot } from "./restore.js";
+import { WallClockTimer } from "./timer.js";
 
 const backupName = /^todocue-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3}Z)-(?:(auto|manual|safety)-[a-f0-9-]{36}|pre-v\d+)\.sqlite$/;
 const autoInterval = 24 * 60 * 60 * 1000;
@@ -21,7 +22,10 @@ export class LocalProtection {
   private readonly session = randomUUID();
   private readonly dir: string | null;
   private operation: Promise<LocalBackup> | null = null;
-  private timer: NodeJS.Timeout | null = null;
+  /** Wall-clock timer, so a machine that slept through the backup time catches up soon after waking. */
+  private readonly timer = new WallClockTimer(() => this.engine.now().getTime(), () => void this.runAutomatic());
+  private due = 0;
+  private onFailure: (message: string) => void = () => {};
   private unsubscribe?: () => void;
   private autoError = false;
 
@@ -133,29 +137,13 @@ export class LocalProtection {
 
   start(onFailure: (message: string) => void): void {
     if (!this.dir || this.unsubscribe) return;
-    let due = 0;
+    this.onFailure = onFailure;
+    this.due = 0;
     try {
       const last = this.list().find((item) => item.kind === "auto");
-      if (last) due = Math.min(Date.parse(last.createdAt), this.engine.now().getTime()) + autoInterval;
+      if (last) this.due = Math.min(Date.parse(last.createdAt), this.engine.now().getTime()) + autoInterval;
     } catch { this.autoError = true; }
-    const schedule = () => {
-      if (this.timer || !this.unsubscribe) return;
-      this.timer = setTimeout(async () => {
-        this.timer = null;
-        due = this.engine.now().getTime() + autoInterval;
-        try {
-          await this.exclusive(() => this.save("auto"));
-        } catch {
-          this.autoError = true;
-          onFailure("Automatic backup deferred; retrying in one hour");
-          due = this.engine.now().getTime() + 3_600_000;
-          if (this.timer) clearTimeout(this.timer);
-          this.timer = null;
-          schedule();
-        }
-      }, Math.max(5_000, due - this.engine.now().getTime()));
-      this.timer.unref();
-    };
+    const schedule = () => this.scheduleAutomatic();
     this.unsubscribe = this.engine.onEvent(({ type }) => {
       if (type !== "runtime.started" && type !== "day.changed") schedule();
     });
@@ -163,11 +151,30 @@ export class LocalProtection {
       UNION ALL SELECT 1 FROM periodic_reminders UNION ALL SELECT 1 FROM series LIMIT 1`).get()) schedule();
   }
 
+  /** Arms the next automatic backup unless one is already armed; never sooner than 5 s from now. */
+  private scheduleAutomatic(): void {
+    if (this.timer.pending || !this.unsubscribe) return;
+    const now = this.engine.now().getTime();
+    this.timer.at(now + Math.max(5_000, this.due - now));
+  }
+
+  private async runAutomatic(): Promise<void> {
+    this.due = this.engine.now().getTime() + autoInterval;
+    try {
+      await this.exclusive(() => this.save("auto"));
+    } catch {
+      this.autoError = true;
+      this.onFailure("Automatic backup deferred; retrying in one hour");
+      this.due = this.engine.now().getTime() + 3_600_000;
+      this.timer.cancel();
+      this.scheduleAutomatic();
+    }
+  }
+
   async stop(): Promise<void> {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.timer.cancel();
     await this.operation?.catch(() => {});
   }
 }

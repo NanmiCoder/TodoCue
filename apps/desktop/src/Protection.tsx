@@ -106,7 +106,7 @@ export function Protection(props: WorkspaceProps) {
       {notice && <p role={notice.failed ? "alert" : "status"}>{notice.text}</p>}
       {data && <>
         {data.trash.length === 0 && <p>{en ? "Trash is empty." : "回收站是空的。"}</p>}
-        {data.trash.length > 0 && <p>{en ? "Restoring a task won’t replay past reminders or reactivate event waits." : "还原任务不会补发过期提醒，也不会重新启用事件等待。"}</p>}
+        {data.trash.length > 0 && <p>{en ? "Tasks are permanently deleted after 7 days in Trash. Restoring a task won’t replay past reminders or reactivate event waits." : "任务在回收站保留 7 天后会被彻底删除。还原任务不会补发过期提醒，也不会重新启用事件等待。"}</p>}
         <ul className="protection-list">
           {data.trash.map((task) => (
             <li key={task.id}>

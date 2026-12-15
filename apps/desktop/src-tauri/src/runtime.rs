@@ -14,6 +14,11 @@ use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::board_cache::BoardCache;
+
+/// How long one board response may serve other surfaces when nothing changed (see `board_cache`).
+const BOARD_REUSE: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
@@ -59,6 +64,7 @@ pub struct Runtime {
     started: AtomicBool,
     bootstrap_error: RwLock<Option<String>>,
     bootstrap: Mutex<()>,
+    board: BoardCache,
 }
 
 #[derive(Deserialize)]
@@ -150,6 +156,7 @@ impl Runtime {
             started: AtomicBool::new(false),
             bootstrap_error: RwLock::new(None),
             bootstrap: Mutex::new(()),
+            board: BoardCache::new(BOARD_REUSE),
         }
     }
     /// Startup and an explicit retry use the same serialized, idempotent installer.
@@ -195,7 +202,17 @@ impl Runtime {
     }
     pub async fn request(&self, input: Request) -> Result<Value, String> {
         validate_path(&input.path)?;
-        self.send(input).await
+        if input.method == "GET" && input.path == "/board" {
+            // Panel, notch and tray reload together after each change: let them share one fetch.
+            return self.board.get_or_fetch(|| self.send(input)).await;
+        }
+        let write = input.method != "GET";
+        let result = self.send(input).await;
+        if write {
+            // After the write has committed (or failed), so no board read before it can be reused.
+            self.board.invalidate();
+        }
+        result
     }
     #[cfg(windows)]
     pub async fn consume_toast(&self, ticket: String) -> Result<(), &'static str> {
@@ -265,6 +282,7 @@ impl Runtime {
             }
             *previous = status.clone();
         }
+        self.board.invalidate();
         #[cfg(windows)]
         if let Some(desktop) = app.try_state::<crate::Desktop>() {
             desktop.resident.tray_refresh.notify_one();
@@ -352,6 +370,7 @@ impl Runtime {
                                             if seq > 0 && seq <= last_seq { continue; }
                                             if seq > 0 { last_seq = seq; }
                                         }
+                                        self.board.invalidate();
                                         let _ = app.emit("runtime:event", event);
                                         #[cfg(windows)]
                                         if let Some(desktop) = app.try_state::<crate::Desktop>() {

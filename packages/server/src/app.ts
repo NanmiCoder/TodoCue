@@ -114,7 +114,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("onRequest", async (req, reply) => {
     if (req.url === `${API_PREFIX}/health` || req.url === "/") return;
     const header = req.headers.authorization ?? "";
-    const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : (req.query as { token?: string })?.token;
+    // Header only: a token in the URL would end up in logs and history.
+    const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
     if (!presented || !timingSafeEqualStr(presented, token)) {
       reply.code(401).send(new TodoCueError(ErrorCodes.UNAUTHORIZED, "missing or invalid token").toBody());
       return reply;

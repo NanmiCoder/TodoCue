@@ -138,7 +138,7 @@ MCP 为可选入口，可通过 `todocue mcp` 接入；自建集成见 [Local AP
 <details>
 <summary><strong>从源码构建与参与开发</strong></summary>
 
-需要 Node 24+、Rust 1.90+；Mac 构建还需 macOS 14+、Xcode 26 / Swift 6，Windows 构建还需 MSVC C++ 工具与 Windows SDK。
+需要 Node 24+、Rust 1.90+；Mac 构建还需 macOS 14+、Xcode 26 / Swift 6，Windows 构建还需 MSVC C++ 工具与 Windows SDK。在 Windows 上连 `npm ci` 也需要 MSVC C++ 生成工具：`better-sqlite3` 不提供预编译包，安装时会本地编译（`winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`）。
 
 ```bash
 npm ci

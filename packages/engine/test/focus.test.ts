@@ -95,14 +95,14 @@ it("stops for closed tasks and keeps time through trash and restore, but removes
   store.reconcile(task.id);
   expect(store.snapshot()).toEqual({ active: null, last: null });
   expect(store.estimates().spentMinutes).toEqual({});
-  expect(engine.getSetting(`trash.focus.spent:${task.id}`)).toBe("90000");
+  expect(engine.db.prepare("SELECT focus_spent_ms FROM trash_task_stats WHERE task_id = ?").pluck().get(task.id)).toBe(90_000);
   engine.restoreTask(task.id, trashed.version);
   expect(store.estimates().spentMinutes[task.id]).toBe(1.5);
   const removed = engine.deleteTask(task.id);
   engine.purgeTask(task.id, removed.version);
   store.reconcile(task.id);
-  expect(engine.getSetting(`focus.spent:${task.id}`)).toBeNull();
-  expect(engine.getSetting(`trash.focus.spent:${task.id}`)).toBeNull();
+  expect(engine.db.prepare("SELECT 1 FROM task_stats WHERE task_id = ?").get(task.id)).toBeUndefined();
+  expect(engine.db.prepare("SELECT 1 FROM trash_task_stats WHERE task_id = ?").get(task.id)).toBeUndefined();
 });
 
 it("recovers from disk and claims an expired session only once across connections", () => {

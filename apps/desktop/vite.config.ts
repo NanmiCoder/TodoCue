@@ -101,7 +101,14 @@ export function runtimeProxy(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), runtimeProxy()],
   clearScreen: false,
-  server: { port: 5173, strictPort: true, host: "127.0.0.1" },
+  server: {
+    port: 5173,
+    strictPort: true,
+    host: "127.0.0.1",
+    // Cargo writes the dev executable under src-tauri/target while it runs; watching it crashes
+    // Vite on Windows with EBUSY and takes `tauri dev` down. Rust changes are Cargo's to rebuild.
+    watch: { ignored: ["**/src-tauri/**"] },
+  },
   build: {
     target: "es2023",
     rollupOptions: {

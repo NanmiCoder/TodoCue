@@ -16,10 +16,10 @@ Only one client may use a data directory at a time (the desktop app asks the use
 ## Commands
 
 ```bash
-npm ci                       # Node 24+ required (CI pins 26.7.0)
+npm ci                       # Node 24+ required (CI pins 26.7.0); on Windows also needs MSVC C++ build tools (better-sqlite3 compiles on install)
 npm run build                # tsc -b across the 5 workspace packages (shared, engine, server, client, cli)
 npm test                     # vitest: packages/*/test + apps/desktop/test — runs against src via aliases, no build needed
-npm run typecheck
+npm run typecheck            # tsc --noEmit over packages/*/src + tests, then apps/desktop
 npm run dev:serve            # tsx packages/cli/src/index.ts serve
 
 npx vitest run packages/engine/test/engine.test.ts        # one file
@@ -40,7 +40,7 @@ swift test --package-path apps/macos                      # TodoCueKit + TodoCue
 swift test --package-path apps/macos --filter ReschedulingTests
 scripts/build-macos.sh [--debug]   # ad-hoc signed SwiftUI TodoCue.app + TodoCueNotifier.app → apps/macos/build/
 
-npm run check          # build + test + test:release + test:smoke + release:check — the gate CI runs
+npm run check          # build + typecheck + test + test:release + test:smoke + release:check — the gate CI runs
 npm run check:macos    # check + swift test
 ```
 
@@ -71,7 +71,7 @@ notifier helper ◄────────────────────�
 | Package | Role |
 |---|---|
 | `packages/shared` | The contract: Zod 4 schemas (`schemas.ts`), error codes (`errors.ts`), `RUNTIME_VERSION`, `DEFAULT_PORT`, `API_PREFIX`. Every interface reuses these types — **change entities here first**. |
-| `packages/engine` | `TaskEngine` (all task/series/reminder rules, ordering, idempotency store), `db.ts` (migrations + `VACUUM INTO` backup), `scheduler.ts` (5s tick), `notifier.ts` (helper bridge, osascript fallback). `Clock` is injected so tests control time. |
+| `packages/engine` | `TaskEngine` (all task/series/reminder rules, ordering, idempotency store, Trash and its 7-day purge), `db.ts` (migrations + `VACUUM INTO` backup + `statementCache`), `scheduler.ts` (5s tick, daily `maintain()`), `notifier.ts` (helper bridge, osascript fallback), and the feature stores the server routes call: `ChecklistStore`, `PlannerStore`, `WorkflowStore`, `ToastActionStore`, inbox, focus, protection. `WallClockTimer` is the sleep-safe timer for long waits. `Clock` is injected so tests control time. |
 | `packages/server` | `app.ts` (routes, token auth, `Idempotency-Key`, SSE `/v1/events` with `Last-Event-ID` replay), `runtime.ts` (single-instance check, writes `connection.json`), `client.ts` (typed client for CLI + MCP, `fromHome()`), `config.ts` (all `~/.todocue` paths and permissions). |
 | `packages/client` | Portable typed `TodoCueClient` that takes an injected `transport`; used by the desktop frontend (no Node/fs dependency). |
 | `packages/cli` | commander CLI: task commands, `serve`, `service *`, `install`, `bootstrap`, `doctor`, `export`, `mcp`. `bootstrap.ts` + `launchagent.ts` (macOS) and `windows-service.ts` + `windows-integration.ts` (Windows scheduled task, CLI/PATH, uninstall) install the background runtime and `todocue` wrapper on first app launch. |
@@ -98,6 +98,9 @@ helper's exact JSON contract, and Swift decoding tests are written against these
 - **Security posture**: listen on 127.0.0.1 only; `~/.todocue` is 0700, `token`/`connection.json` 0600.
 - Schema changes are append-only migrations in `db.ts`; the existing `migrations` array is history, not
   something to rewrite.
+- Tables and persistent triggers are created only by migrations, never by route modules at startup. Per-task data
+  lives in tables keyed by `task_id` with a `trash_` twin (`TASK_METADATA` in `engine.ts`), not in `settings` keys;
+  backup restore (`restore.ts`, `taskSettings.ts`) must handle both new tables and older backups.
 
 ### Desktop client (`apps/desktop`)
 

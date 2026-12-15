@@ -9,6 +9,23 @@ const file = { name: "note.bin", dataBase64: Buffer.from([255, 0, 1]).toString("
 const when = "2026-09-07T01:00:00.000Z";
 const later = "2026-09-07T03:00:00.000Z";
 
+/** Writes a task's checklist and stats rows the way the stores do. */
+function setMeta(engine: TaskEngine, taskId: string, meta: { spent: number; deferrals: number; checklist: { version: number; subtaskIds: string[] } }) {
+  engine.db.prepare(`INSERT INTO task_stats (task_id, focus_spent_ms, planner_deferrals) VALUES (?, ?, ?)
+    ON CONFLICT(task_id) DO UPDATE SET focus_spent_ms = excluded.focus_spent_ms, planner_deferrals = excluded.planner_deferrals`)
+    .run(taskId, meta.spent, meta.deferrals);
+  engine.db.prepare(`INSERT INTO task_checklists (task_id, version, items, subtask_ids) VALUES (?, ?, '[]', ?)
+    ON CONFLICT(task_id) DO UPDATE SET version = excluded.version, subtask_ids = excluded.subtask_ids`)
+    .run(taskId, meta.checklist.version, JSON.stringify(meta.checklist.subtaskIds));
+}
+
+function getMeta(engine: TaskEngine, taskId: string) {
+  const stats = engine.db.prepare("SELECT focus_spent_ms AS spent, planner_deferrals AS deferrals FROM task_stats WHERE task_id = ?").get(taskId);
+  const checklist = engine.db.prepare("SELECT version, subtask_ids FROM task_checklists WHERE task_id = ?").get(taskId) as
+    { version: number; subtask_ids: string } | undefined;
+  return { ...(stats as object), checklist: checklist && { version: checklist.version, subtaskIds: JSON.parse(checklist.subtask_ids) } };
+}
+
 function fixture(delivering?: () => boolean) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "todocue-protection-"));
   const backups = path.join(dir, "backups");
@@ -81,18 +98,14 @@ it("restores a snapshot atomically, keeps a reversible safety copy and invalidat
   clock.advance(30 * 60_000);
   await engine.periodic.tick(new MemoryNotifier());
   expect(engine.periodic.get(rule.id).currentOccurrence).toBeTruthy();
-  engine.setSetting("focus.spent:" + task.id, "72000");
-  engine.setSetting("checklists.task." + task.id, JSON.stringify({ version: 1, items: [], subtaskIds: [early.id] }));
-  engine.setSetting("planner.deferrals." + task.id, "3");
+  setMeta(engine, task.id, { spent: 72_000, deferrals: 3, checklist: { version: 1, subtaskIds: [early.id] } });
   const saved = await store.backup();
   expect(saved).toMatchObject({ kind: "manual" });
   expect(store.status().backups).toEqual([saved]);
   clock.advance(30 * 60_000);
   const changed = engine.updateTask(task.id, { title: "Changed" });
   engine.purgeTask(trashed.id, trashed.version);
-  engine.setSetting("focus.spent:" + task.id, "93000");
-  engine.setSetting("checklists.task." + task.id, JSON.stringify({ version: 2, items: [], subtaskIds: [] }));
-  engine.setSetting("planner.deferrals." + task.id, "4");
+  setMeta(engine, task.id, { spent: 93_000, deferrals: 4, checklist: { version: 2, subtaskIds: [] } });
   engine.setSetting("language", "en");
   engine.idempotencyPut("last", "hash", 200, "old");
   const before = store.status().revision;
@@ -109,14 +122,43 @@ it("restores a snapshot atomically, keeps a reversible safety copy and invalidat
   expect(engine.periodic.history(rule.id)[0]?.result).toBe("cancelled");
   expect(engine.idempotencyGet("last")).toBeNull();
   expect(engine.getSetting("language")).toBe("en");
-  expect(engine.getSetting("focus.spent:" + task.id)).toBe("72000");
-  expect(JSON.parse(engine.getSetting("checklists.task." + task.id)!)).toMatchObject({ subtaskIds: [early.id] });
-  expect(engine.getSetting("planner.deferrals." + task.id)).toBe("3");
+  expect(getMeta(engine, task.id)).toEqual({ spent: 72_000, deferrals: 3, checklist: { version: 1, subtaskIds: [early.id] } });
   expect(db.pragma("foreign_key_check")).toEqual([]);
   await store.restore(safety.id, store.status().revision);
   expect(engine.getTask(task.id).title).toBe("Changed");
   expect(engine.listTrash()).toHaveLength(0);
-  expect(engine.getSetting("focus.spent:" + task.id)).toBe("93000");
+  expect(getMeta(engine, task.id)).toMatchObject({ spent: 93_000, deferrals: 4 });
+});
+
+it("converts the settings-key metadata of a pre-v7 backup into the task tables", async () => {
+  const { store, engine, backups } = fixture();
+  const { task } = engine.createTask({ title: "Report" });
+  const child = engine.createTask({ title: "Child" }).task;
+  const gone = engine.createTask({ title: "Gone" }).task;
+  const trashed = engine.deleteTask(gone.id);
+  const saved = await store.backup();
+  // Rewrite the copy into the schema-6 shape: no metadata tables, data in settings keys.
+  const copy = new Database(path.join(backups, saved.id));
+  try {
+    copy.exec(`DROP TABLE task_checklists; DROP TABLE task_stats; DROP TABLE trash_task_checklists; DROP TABLE trash_task_stats;
+      DELETE FROM schema_migrations WHERE version >= 7;`);
+    const put = copy.prepare("INSERT INTO settings (key, value) VALUES (?, ?)");
+    put.run("checklists.task." + task.id, JSON.stringify({ version: 4, items: [{ id: "8b0f6a4e-1d1c-4c1a-9a51-2b4bb0d9f001", title: "Draft", checked: true }], subtaskIds: [child.id] }));
+    put.run("focus.spent:" + task.id, "120000");
+    put.run("planner.deferrals." + task.id, "2");
+    put.run("trash.focus.spent:" + gone.id, "60000");
+    put.run("focus.spent:missing-task", "5");
+  } finally {
+    copy.close();
+  }
+  await store.restore(saved.id, store.status().revision);
+  expect(getMeta(engine, task.id)).toEqual({ spent: 120_000, deferrals: 2, checklist: { version: 4, subtaskIds: [child.id] } });
+  expect(engine.db.prepare("SELECT focus_spent_ms FROM trash_task_stats WHERE task_id = ?").pluck().get(gone.id)).toBe(60_000);
+  expect(engine.db.prepare("SELECT count(*) FROM task_stats").pluck().get()).toBe(1);
+  expect(engine.db.prepare("SELECT count(*) FROM settings WHERE key GLOB '*focus.spent:*' OR key GLOB '*checklists.task.*'").pluck().get()).toBe(0);
+  expect(engine.restoreTask(gone.id, engine.listTrash()[0]!.version)).toMatchObject({ id: gone.id });
+  expect(getMeta(engine, gone.id)).toMatchObject({ spent: 60_000 });
+  expect(trashed.id).toBe(gone.id);
 });
 
 it("refuses stale confirmations, overlapping jobs, scheduler activity and changes during safety backup", async () => {
@@ -156,17 +198,15 @@ it("aborts when the selected file changes while saving the safety copy", async (
 it("rolls back imported tasks and settings when a checklist in a snapshot is damaged", async () => {
   const { store, engine, backups } = fixture();
   const original = engine.createTask({ title: "Original" }).task;
-  const key = "checklists.task." + original.id;
-  engine.setSetting(key, JSON.stringify({ version: 1, items: [], subtaskIds: [] }));
+  setMeta(engine, original.id, { spent: 0, deferrals: 0, checklist: { version: 1, subtaskIds: [] } });
   const saved = await store.backup();
   const current = engine.updateTask(original.id, { title: "Newer" });
-  const value = JSON.stringify({ version: 2, items: [], subtaskIds: [] });
-  engine.setSetting(key, value);
+  setMeta(engine, original.id, { spent: 0, deferrals: 0, checklist: { version: 2, subtaskIds: [] } });
   const copy = new Database(path.join(backups, saved.id));
-  try { copy.prepare("UPDATE settings SET value = 'invalid' WHERE key = ?").run(key); } finally { copy.close(); }
+  try { copy.prepare("UPDATE task_checklists SET items = 'invalid' WHERE task_id = ?").run(original.id); } finally { copy.close(); }
   await expect(store.restore(saved.id, store.status().revision)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   expect(engine.getTask(current.id)).toEqual(current);
-  expect(engine.getSetting(key)).toBe(value);
+  expect(getMeta(engine, original.id)).toMatchObject({ checklist: { version: 2 } });
 });
 
 it("rejects a missing safety copy, future schemas and corrupted files without publishing changes", async () => {

@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - apps/desktop/**
+      - packages/shared/**
+      - packages/engine/**
       - packages/client/**
       - packages/cli/**
       - packages/server/**

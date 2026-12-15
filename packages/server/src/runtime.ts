@@ -145,8 +145,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RunningRu
     writeSecretJson(paths.connection, supervisor ? { ...info, windowsHostPid: process.ppid } : info);
     fs.writeFileSync(paths.pid, `${supervisor ? process.ppid : process.pid}\n`);
   }
-  scheduler.start();
-  engine.pruneIdempotency();
+  scheduler.start(); // also prunes idempotency records and expired Trash (Scheduler.maintain)
   logger.info(`TodoCue runtime ${RUNTIME_VERSION} listening on ${baseUrl} (pid ${process.pid}, home ${paths.home}, tz ${engine.timezone})`);
   engine.emit("runtime.started", String(process.pid));
 

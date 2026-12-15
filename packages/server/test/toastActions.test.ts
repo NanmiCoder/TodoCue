@@ -77,7 +77,8 @@ describe("local toast grants", () => {
     const payload = { ticket: tickets.snooze10 };
     const headers = { authorization: "Bearer local" };
     expect((await app.inject({ method: "POST", url, payload })).statusCode).toBe(401);
-    expect((await app.inject({ method: "POST", url: `${url}?token=local`, payload })).statusCode).toBe(409);
+    // A token in the URL is refused by authentication itself, before the route sees the ticket.
+    expect((await app.inject({ method: "POST", url: `${url}?token=local`, payload })).statusCode).toBe(401);
     expect((await app.inject({ method: "POST", url, headers: { ...headers, "idempotency-key": "key" }, payload })).statusCode).toBe(409);
     for (const extra of [{ action: "complete" }, { taskId: task.id }, { minutes: 30 }]) {
       expect((await app.inject({ method: "POST", url, headers, payload: { ...payload, ...extra } })).statusCode).toBe(409);

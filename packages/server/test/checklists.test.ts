@@ -148,10 +148,10 @@ it("enforces combined bounds and rejects malformed storage without overwriting d
   const full = await request(apply, { template: { ...template, items: Array(MAX_CHECKLIST_ITEMS).fill("Step"), subtasks: [] } });
   await request(apply, { template, target: { ...initial, taskId: full.task.id, expectedVersion: 1 } }, 400);
   expect(engine.listTasks()).toHaveLength(1);
-  const key = `checklists.task.${full.task.id}`;
-  engine.setSetting(key, "corrupt");
+  const row = () => engine.db.prepare("SELECT items FROM task_checklists WHERE task_id = ?").pluck().get(full.task.id);
+  engine.db.prepare("UPDATE task_checklists SET items = 'corrupt' WHERE task_id = ?").run(full.task.id);
   await request(pathFor(full.task.id), { ...initial, action: "add", title: "No" }, 500);
-  expect(engine.getSetting(key)).toBe("corrupt");
+  expect(row()).toBe("corrupt");
 });
 
 it("keeps the checklist through trash and restore but clears it on permanent removal", async () => {
@@ -164,7 +164,9 @@ it("keeps the checklist through trash and restore but clears it on permanent rem
   expect((await request(pathFor(id))).items).toEqual(created.items);
   const removed = engine.deleteTask(id);
   engine.purgeTask(id, removed.version);
-  expect(engine.getSetting(`checklists.task.${id}`)).toBeNull();
+  for (const table of ["task_checklists", "trash_task_checklists"]) {
+    expect(engine.db.prepare(`SELECT 1 FROM ${table} WHERE task_id = ?`).get(id)).toBeUndefined();
+  }
   expect(engine.getTask(created.subtasks[0].id).status).toBe("todo");
 });
 
@@ -173,8 +175,13 @@ it("rolls back tasks, idempotency and events when a checklist cannot be stored",
   const listener = vi.fn();
   engine.onEvent(listener);
   const body = { template, requestId: randomUUID() };
-  vi.spyOn(engine, "setSetting").mockImplementationOnce(() => { throw new Error("disk full"); });
+  const prepare = engine.statement;
+  const failing = vi.spyOn(engine, "statement").mockImplementation((sql) => {
+    if (sql.startsWith("INSERT INTO task_checklists")) throw new Error("disk full");
+    return prepare(sql);
+  });
   await request(apply, body, 500);
+  failing.mockRestore();
   expect(listener).not.toHaveBeenCalled();
   expect(engine.listTasks()).toHaveLength(0);
   const saved = await request(apply, body);

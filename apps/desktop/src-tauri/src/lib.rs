@@ -1,4 +1,5 @@
 mod apple_sync;
+mod board_cache;
 mod away_tracker;
 mod export;
 mod host_tray;
