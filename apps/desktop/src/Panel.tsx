@@ -1,86 +1,66 @@
 import { useReducedMotion } from "./useReducedMotion.js";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useIsPresent,
-} from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import type { CreateTaskInput, RuntimeEvent, Task, UpdateTaskInput } from "@todocue/shared";
-import { TodoCueError } from "@todocue/shared";
+import type { RuntimeEvent, Task } from "@todocue/shared";
 import {
   client,
-  exportJson,
-  quitApp,
   hidePanel,
   focusPanel,
   loadSettings,
   native,
   onPanelRevealed,
   saveSettings,
-  startDrag,
   type DesktopSettings,
   defaults,
 } from "./bridge.js";
 import { phrases, translate } from "./i18n.js";
 import { failureOf, isNotFound } from "./errors.js";
-import { chord, platform } from "./platform.js";
-import { moveMessage, type UndoAction } from "./toast.js";
-import { createShortcutHandler, type ShortcutIntent, type ShortcutState } from "./shortcuts.js";
+import { platform } from "./platform.js";
+import type { UndoAction } from "./toast.js";
 import { afterTaskDeleted, removeTolerantly } from "./deletion.js";
 import { latestTask as latestOf } from "./taskLookup.js";
 import { returnFocusTarget } from "./menuModel.js";
 import { useToasts } from "./useToasts.js";
-import { EmptyState, emptyCopy, NotFoundPage, NotificationStrip, OfflineBanner } from "./states.js";
+import { NotFoundPage, NotificationStrip } from "./states.js";
 import { useNotificationHealth } from "./useNotificationHealth.js";
-import { isTool, PageBoundary, Toolbox, toolLabel } from "./Toolbox.js";
+import { isTool, PageBoundary, Toolbox } from "./Toolbox.js";
 import { needsPanelFocus, panelVisibility, watchPanelBlur, type PanelRoute as Route } from "./panelVisibility.js";
 import { isSmartCapture } from "./captureParser.js";
 import { RescheduleDialog } from "./RescheduleDialog.js";
-import { Gauge, Mark, Numeral, TaskRow } from "./components.js";
-import { TaskWindow } from "./TaskWindow.js";
-import { Composer } from "./Composer.js";
-import { menuTriggers, useContextMenu, type MenuAnchor } from "./ContextMenu.js";
-import { deleteConfirmText, delegateCommands, taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
+import { useContextMenu, type MenuAnchor } from "./ContextMenu.js";
+import { delegateCommands, taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
 import { taskCommands } from "./taskCommands.js";
 import { Detail } from "./Detail.js";
 import { afterSave, composerDraft, newDraft, type TaskDraft } from "./drafts.js";
 import { Icon } from "./icons.js";
 import { EdgePreviewButton } from "./EdgePreviewButton.js";
-import { defaultQuickOptions, quickPlan, WindowsHomeHeader, WindowsEmpty, WindowsQuickOptions } from "./WindowsHome.js";
-import { TaskMetadata } from "./metadata.js";
+import { quickPlan } from "./WindowsHome.js";
 import type { CalendarState } from "./pages.js";
 import { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
-import { projectGroups, useTaskDrag } from "./drag.js";
-import { dayLabel, planDate, rescheduleUndo, shiftDate } from "./dates.js";
+import { rescheduleUndo, shiftDate } from "./dates.js";
 import type { PeriodicReminder } from "@todocue/shared";
-import { motionTokens, spring } from "./tokens.js";
-import { HeaderSwap, TabSwap, VerticalSwap, tabDirection, useReveal, watchReveal } from "./motionKit.js";
+import { tabDirection, useReveal, watchReveal } from "./motionKit.js";
 import { useRuntime } from "./useRuntime.js";
 import { ResizeEdge } from "./ResizeEdge.js";
-import { isCompositionKey, QuickAddRequest } from "./quickAdd.js";
+import { Composer } from "./Composer.js";
+import { LOCAL_TARGETS, usePanelTargets, type PanelTarget } from "./PanelTargets.js";
+import { usePanelShortcuts } from "./PanelShortcuts.js";
+import { DragCard, usePanelDrag } from "./PanelDrag.js";
+import { DeleteConfirmation, PastDeadlineConfirmation } from "./PanelDialogs.js";
+import { PanelHeader, PanelHeaderMenu } from "./PanelHeader.js";
+import { PanelQuickAdd, useQuickAdd } from "./PanelQuickAdd.js";
+import { PanelNext, PanelTaskList, type RowActions } from "./PanelTaskList.js";
+import { panelGroups } from "./PanelGroups.js";
+import { PanelToast } from "./PanelToast.js";
+import { RouteSurface } from "./PanelRouteSurface.js";
 
 const SettingsPage = lazy(() => import("./SettingsPage.js").then(module => ({ default: module.SettingsPage })));
 const CalendarPage = lazy(() => import("./pages.js").then(module => ({ default: module.CalendarPage })));
 const CompletedPage = lazy(() => import("./pages.js").then(module => ({ default: module.CompletedPage })));
 const PeriodicPage = lazy(() => import("./pages.js").then(module => ({ default: module.PeriodicPage })));
 const PeriodicForm = lazy(() => import("./pages.js").then(module => ({ default: module.PeriodicForm })));
-
-/** Where the host or the tray asks the panel to go. */
-type TargetKind =
-  | "capture"
-  | "reschedule"
-  | "task"
-  | "task_edit"
-  | "task_delete"
-  | "periodic"
-  | "open"
-  | "new_task"
-  | "new_periodic"
-  | "periodic_list"
-  | "settings";
-const LOCAL_TARGETS: TargetKind[] = ["new_task", "new_periodic", "periodic_list", "settings"];
 
 export function Panel() {
   const {
@@ -100,10 +80,7 @@ export function Panel() {
   const history = useRef<
     { route: Route; task?: Task; periodic?: PeriodicReminder }[]
   >([]);
-  const [pendingTarget, setPendingTarget] = useState<{
-    kind: TargetKind;
-    id?: string;
-  } | null>(null);
+  const [pendingTarget, setPendingTarget] = useState<PanelTarget | null>(null);
   const [formSession, setFormSession] = useState("");
   const activePage = useRef({ route, session: formSession });
   activePage.current = { route, session: formSession };
@@ -114,7 +91,6 @@ export function Panel() {
     collapsed: false,
   });
   const [completedQuery, setCompletedQuery] = useState("");
-  const [moving, setMoving] = useState(false);
   const listScroll = useRef<HTMLDivElement>(null);
   const [retrying, setRetrying] = useState(false);
   const [periodicDraft, setPeriodicDraft] = useState<PeriodicDraft>(() =>
@@ -128,14 +104,7 @@ export function Panel() {
   const [search, setSearch] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [panelPinned, setPanelPinned] = useState(false);
-  const [quickFocused, setQuickFocused] = useState(false);
   const [completedExpanded, setCompletedExpanded] = useState(false);
-  const [quick, setQuick] = useState("");
-  const [quickOptions, setQuickOptions] = useState(defaultQuickOptions);
-  function clearQuick() {
-    setQuick("");
-    setQuickOptions(defaultQuickOptions);
-  }
   const [captureSeed, setCaptureSeed] = useState({ text: "", quick: false });
   const [pendingReschedule, setPendingReschedule] = useState<{ task: Task; date: string; locked?: boolean } | null>(null);
   const [selected, setSelected] = useState<Task | undefined>();
@@ -163,16 +132,8 @@ export function Panel() {
   const refreshHealth = health.refresh;
   useEffect(() => { if (route === "list") void refreshHealth(); }, [route, refreshHealth]);
   const drafts = useRef(new Map<string, TaskDraft>());
-  const quickRequest = useRef(new QuickAddRequest());
-  const quickFocusRevision = useRef(0);
-  const quickInput = useRef<HTMLInputElement>(null);
-  const pendingQuickFocus = useRef(false);
-  const [quickFocusTick, setQuickFocusTick] = useState(0);
-  useLayoutEffect(() => {
-    if (!pendingQuickFocus.current) return;
-    pendingQuickFocus.current = false;
-    if (route === "list" && !quickInput.current?.closest("[inert]")) quickInput.current?.focus();
-  }, [route, quickFocusTick]);
+  const quickAdd = useQuickAdd(route);
+  const quick = quickAdd.text;
   const t = translate(settings.language);
   const p = phrases(settings.language);
   const reduced = useReducedMotion();
@@ -211,48 +172,17 @@ export function Panel() {
       dispose?.();
     };
   }, []);
-  const taskDrag = useTaskDrag({
+  const { taskDrag, moving, pendingMove, setPendingMove, announceMove } = usePanelDrag({
     board: liveBoard,
     view,
     disabled:
       !connection.online || saving || !!search.trim() || route !== "list",
+    language: settings.language,
     onError: setError,
-    commit: async (id, input) => {
-      if (input.view === "upcoming" && input.sourceGroup !== input.targetGroup) {
-        const task = liveBoard?.all.find(item => item.id === id);
-        if (task) setPendingReschedule({ task, date: input.targetGroup, locked: true });
-        return;
-      }
-      setMoving(true);
-      try {
-        const result = await client.moveTask(id, input, {
-          idempotencyKey: crypto.randomUUID(),
-        });
-        announceMove(input, result.undoToken);
-      } catch (error) {
-        if (
-          (error as { code?: string }).code === "DEADLINE_CONFIRMATION_REQUIRED"
-        ) {
-          setPendingMove({
-            id,
-            input,
-            title: liveBoard?.all.find((task) => task.id === id)?.title ?? "",
-          });
-          return;
-        }
-        throw error;
-      } finally {
-        setMoving(false);
-      }
-      await refresh();
-      await new Promise((resolve) => setTimeout(resolve, 220));
-    },
+    notify,
+    refresh,
+    onReschedule: setPendingReschedule,
   });
-  const [pendingMove, setPendingMove] = useState<{
-    id: string;
-    input: import("@todocue/shared").MoveTaskInput;
-    title: string;
-  } | null>(null);
   const { autoHide, releasable } = panelVisibility({
     route,
     view,
@@ -270,63 +200,10 @@ export function Panel() {
       void hidePanel("blur").catch(error => setError(String(error)));
     });
   }, [autoHide]);
-  function announceMove(
-    input: import("@todocue/shared").MoveTaskInput,
-    token?: string | null,
-  ) {
-    notify({
-      message: moveMessage(
-        input,
-        settings.language,
-        dayLabel(input.targetGroup, settings.language, liveBoard?.context.today),
-      ),
-      undo: token ? { kind: "order", token } : undefined,
-    });
-  }
   const board = taskDrag.frozen ?? liveBoard;
   const boardRef = useRef(board);
   boardRef.current = board;
-  useEffect(() => {
-    const reveal = (id: string) => setPendingTarget({ kind: "task", id });
-    const handler = (event: Event) =>
-      reveal((event as CustomEvent<string>).detail);
-    window.addEventListener("todocue:reveal", handler);
-    const routeHandler = (event: Event) =>
-      setPendingTarget((event as CustomEvent).detail);
-    window.addEventListener("todocue:route", routeHandler);
-    let dispose: (() => void) | undefined,
-      stopped = false;
-    const revealRoute = (target: {
-      kind: TargetKind;
-      id?: string;
-    }) => setPendingTarget(target);
-    if (native)
-      void (async () => {
-        const stops = await Promise.all([
-          listen<string>("task:reveal", (event) => reveal(event.payload)),
-          listen<{
-            kind: TargetKind;
-            id?: string;
-          }>("route:reveal", (event) => revealRoute(event.payload)),
-        ]);
-        if (stopped) {
-          stops.forEach((stop) => stop());
-          return;
-        }
-        dispose = () => stops.forEach((stop) => stop());
-        const target = await invoke<{
-          kind: TargetKind;
-          id?: string;
-        } | null>("route_ready");
-        if (target && !stopped) revealRoute(target);
-      })().catch((error) => setError(String(error)));
-    return () => {
-      stopped = true;
-      dispose?.();
-      window.removeEventListener("todocue:reveal", handler);
-      window.removeEventListener("todocue:route", routeHandler);
-    };
-  }, []);
+  usePanelTargets(setPendingTarget, setError);
   useEffect(() => {
     if (!pendingTarget || (!connection.online && !LOCAL_TARGETS.includes(pendingTarget.kind))) return;
     let stopped = false;
@@ -389,73 +266,36 @@ export function Panel() {
       stopped = true;
     };
   }, [pendingTarget, connection.online, eventRevision]);
-  // Window-level shortcuts. The listener is installed once and reads the panel's state when a key
-  // is pressed, so what it acts on is never the render it was installed in (a toast raised inside
-  // `run()` used to be undone against that render's `saving`, which was still true).
-  const shortcutState = useRef<Omit<ShortcutState, "toast">>(null!);
-  shortcutState.current = {
-    commandKey: settings.commandKey,
-    route,
-    menuOpen,
-    pendingDelete: !!pendingDelete,
-    pendingMove: !!pendingMove,
-    search,
-    panelPinned,
-    canWrite: connection.online && !saving && !taskDrag.drag,
-  };
-  const performShortcut = useRef<(intent: ShortcutIntent) => void>(() => {});
-  performShortcut.current = perform;
-  function perform(intent: ShortcutIntent) {
-    switch (intent.kind) {
-      case "tools": navigate("tools"); break;
-      case "closeMenu": setMenuOpen(false); break;
-      case "cancelDelete": closeDelete(); break;
-      case "cancelMove": setPendingMove(null); break;
-      case "back": back(); break;
-      case "clearSearch": setSearch(""); break;
-      case "hide": void hidePanel(); break;
-      case "toggleCalendar": navigate(route === "calendar" ? "list" : "calendar"); break;
-      case "undo": void undoAction(intent.action); break;
-      case "newTask": edit(); break;
-      case "focusSearch":
+  usePanelShortcuts(
+    {
+      commandKey: settings.commandKey,
+      route,
+      menuOpen,
+      pendingDelete: !!pendingDelete,
+      pendingMove: !!pendingMove,
+      search,
+      panelPinned,
+      canWrite: connection.online && !saving && !taskDrag.drag,
+    },
+    toastState,
+    {
+      route,
+      navigate,
+      closeMenu: () => setMenuOpen(false),
+      closeDelete,
+      cancelMove: () => setPendingMove(null),
+      back,
+      clearSearch: () => setSearch(""),
+      undo: (action) => void undoAction(action),
+      newTask: () => edit(),
+      focusQuickAdd: () => {
         void focusPanel().catch((error) => setError(String(error)));
-        pendingQuickFocus.current = true;
-        setQuickFocusTick((value) => value + 1);
+        quickAdd.requestFocus();
         if (route !== "list") navigate("list");
-        break;
-      case "refresh": void refresh(); break;
-      case "settings": navigate("settings"); break;
-      case "quit": void quitApp(); break;
-    }
-  }
-  useEffect(() => {
-    const handle = createShortcutHandler(
-      () => ({ ...shortcutState.current, toast: toastState.current }),
-      (intent) => performShortcut.current(intent),
-    );
-    const handler = (event: KeyboardEvent) => {
-      if (isCompositionKey(event) || document.querySelector("dialog[open]")) return;
-      handle(event);
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
-  // Native `<details>` menus stay open until toggled again; close them on an outside press or a choice.
-  useEffect(() => {
-    const close = (event: Event) => {
-      const target = event.target as Element | null;
-      for (const menu of document.querySelectorAll<HTMLDetailsElement>("details.action-menu[open]")) {
-        if (!menu.contains(target)) menu.open = false;
-        else if (event.type === "click" && target?.closest(".action-menu > div button")) menu.open = false;
-      }
-    };
-    document.addEventListener("pointerdown", close, true);
-    document.addEventListener("click", close, true);
-    return () => {
-      document.removeEventListener("pointerdown", close, true);
-      document.removeEventListener("click", close, true);
-    };
-  }, []);
+      },
+      refresh: () => void refresh(),
+    },
+  );
   useEffect(() => {
     document.documentElement.lang = settings.language;
   }, [settings.language]);
@@ -535,8 +375,8 @@ export function Panel() {
     const initial = task ? drafts.current.get(task.id) ?? newDraft(task, date)
       : composerDraft(drafts.current.get("new"), date, title, fromQuickAdd, route === "calendar");
     setDraft(windowsHome && fromQuickAdd && title?.trim() && !smartQuick
-      ? { ...initial, ...quickPlan(date, quickOptions) } : initial);
-    if (fromQuickAdd && title?.trim()) { clearQuick(); quickRequest.current.edited(); }
+      ? { ...initial, ...quickPlan(date, quickAdd.options) } : initial);
+    if (fromQuickAdd && title?.trim()) { quickAdd.clear(); quickAdd.request.current.edited(); }
     setConflict(false);
     setError(null);
   }
@@ -589,56 +429,14 @@ export function Panel() {
       else await taskCommands.undoReschedule(action);
     });
   }
-  const listTasks = (view === "upcoming" ? board?.upcoming : board?.all) ?? [];
-  const matching = listTasks.filter(
-    (task) =>
-      !search.trim() ||
-      [task.title, task.project ?? "", task.notes ?? ""].some((value) =>
-        value.toLowerCase().includes(search.trim().toLowerCase()),
-      ),
-  );
-  const groupKeys = [
-    ...new Set(
-      matching.map((task) =>
-        view === "all" ? (task.project ?? "") : (planDate(task) ?? ""),
-      ),
-    ),
-  ].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
-  if (
-    view === "all" &&
-    !search.trim() &&
-    matching.length > 0 &&
-    !groupKeys.includes("")
-  )
-    groupKeys.push("");
-  const groups = projectGroups(
-    view === "today"
-      ? ["overdue", "must", "scheduled"].map((section) => ({
-          key: `${board?.context.today}:${section}`,
-          label: t(section as "overdue" | "must" | "scheduled"),
-          tasks:
-            board?.today.items
-              .filter((item) => item.section === section)
-              .map((item) => item.task) ?? [],
-        }))
-      : groupKeys.map((key) => ({
-          key,
-          label:
-            view === "all"
-              ? key || t("ungrouped")
-              : dayLabel(key, settings.language, board?.context.today),
-          tasks: matching.filter(
-            (task) =>
-              (view === "all"
-                ? (task.project ?? "")
-                : (planDate(task) ?? "")) === key,
-          ),
-        })),
-    taskDrag.drag,
-  );
-  const count =
-    view === "today" ? (board?.today.items.length ?? 0) : listTasks.length;
-  const visibleCount = groups.reduce((n, group) => n + group.tasks.length, 0);
+  const { groups, count, visibleCount } = panelGroups({
+    board,
+    view,
+    search,
+    t,
+    language: settings.language,
+    drag: taskDrag.drag,
+  });
   const completed = board?.today.completed.length ?? 0;
   const next = board?.next.next?.task;
   const windowsHome = platform === "windows" && route === "list";
@@ -715,6 +513,7 @@ export function Panel() {
       task.title,
     );
   }
+  const rowActions: RowActions = { openTask, openTaskMenu, complete };
   // A menu belongs to the page it was opened on, and its items were built for one connection state.
   useEffect(() => contextMenu.close(), [route, connection.online]);
   function requestDelete(task: Task) {
@@ -756,165 +555,24 @@ export function Panel() {
     });
   }
   const quickForm = (
-    <motion.form
-      ref={route === "list" ? quickReveal : undefined}
-      className="tile frost quick-add"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!quick.trim() || saving || !connection.online) return;
-        if (isSmartCapture(quick)) {
-          beginCapture(quick, true);
-          return;
-        }
-        const submitter = (event.nativeEvent as SubmitEvent).submitter;
-        const focusRevision = quickFocusRevision.current;
-        const ownsFocus = document.activeElement === quickInput.current ||
-          document.activeElement === submitter || (!!submitter && document.activeElement === document.body);
-        const payload = windowsHome && addDate
-          ? { title: quick, ...quickPlan(addDate, quickOptions) }
-          : { title: quick, scheduledDate: addDate };
-        const operation = quickRequest.current.begin(payload);
-        if (!operation) return;
-        // Disabling the submit button can move focus to BODY before the response.
-        if (ownsFocus) quickInput.current?.focus();
-        void run(async () => {
-          try {
-            const created = await client.createTask(payload, { idempotencyKey: operation.key });
-            notify({
-              message: p.addedTask(created.task.title),
-            });
-            const restoreFocus = ownsFocus && activePage.current.route === route && quickFocusRevision.current === focusRevision && (
-              document.activeElement === quickInput.current || document.activeElement === submitter ||
-              document.activeElement === document.body
-            );
-            if (quickRequest.current.commit(operation)) clearQuick();
-            if (restoreFocus) requestAnimationFrame(() => {
-              if (activePage.current.route === route && quickFocusRevision.current === focusRevision)
-                quickInput.current?.focus();
-            });
-          } finally { quickRequest.current.settle(); }
-        });
-      }}
-    >
-      <div className="quick-row">
-        <motion.button
-          className={`quick-disc ${quickFocused || quick.trim() ? "focused" : ""}`}
-          type={quick.trim() ? "submit" : "button"}
-          onClick={() => {
-            if (!quick.trim()) quickInput.current?.focus();
-          }}
-          disabled={!connection.online || saving}
-          aria-label={quick.trim() ? t("save") : t("addATask")}
-          whileTap={reduced ? undefined : { scale: 0.9 }}
-        >
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span
-              key={quick.trim() ? "send" : "plus"}
-              initial={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
-              animate={{
-                opacity: 1,
-                scale: 1,
-                rotate:
-                  !quick.trim() && quickFocused && !reduced
-                    ? 90
-                    : 0,
-              }}
-              exit={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
-              transition={reduced ? { duration: 0.12 } : motionTokens.snap}
-            >
-              <Icon name={quick.trim() ? "up" : "plus"} size={20} />
-            </motion.span>
-          </AnimatePresence>
-        </motion.button>
-        <input
-          ref={quickInput}
-          value={quick}
-          onFocus={() => setQuickFocused(true)}
-          onBlur={() => setQuickFocused(false)}
-          onInput={() => quickRequest.current.edited()}
-          onPaste={event => {
-            const text = event.clipboardData.getData("text/plain");
-            if (!/[\r\n]/.test(text) || !board) return;
-            event.preventDefault();
-            const input = event.currentTarget;
-            const source = quick.slice(0, input.selectionStart ?? quick.length) + text + quick.slice(input.selectionEnd ?? quick.length);
-            beginCapture(source, true);
-          }}
-          onChange={(event) => {
-            if (!event.target.value.trim()) setQuickOptions(defaultQuickOptions);
-            setQuick(event.target.value);
-          }}
-          onKeyDown={(event) => {
-            if (
-              isCompositionKey(event.nativeEvent) &&
-              event.key === "Enter"
-            )
-              event.preventDefault();
-          }}
-          placeholder={
-            addDate && addDate !== board?.context.today
-              ? p.quickAddTo(dayLabel(addDate!, settings.language))
-              : windowsHome
-                ? t("quickPlaceholderWindows")
-              : t("quickPlaceholderToday")
-          }
-          aria-label={
-            windowsHome ? t("quickAdd")
-              : t("quickAddToday")
-          }
-          disabled={!connection.online}
-        />
-        {(platform === "windows" || !quick.trim()) && (
-          <button
-            className="icon-button"
-            type="button"
-            onClick={() => smartQuick ? beginCapture(quick, true) : edit(undefined, quick, true)}
-            aria-label={t("details")}
-            title={t("details")}
-          >
-            <Icon name="edit" />
-          </button>
-        )}
-      </div>
-      {windowsHome && !!quick.trim() && (
-        <WindowsQuickOptions language={settings.language} smart={smartQuick} options={quickOptions}
-          onChange={options => {
-            quickRequest.current.edited();
-            setQuickOptions(options);
-            quickInput.current?.focus();
-          }} />
-      )}
-      <AnimatePresence>
-        {platform !== "windows" && (quickFocused || quick.trim()) && (
-          <motion.div
-            className="quick-details"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-            transition={reduced ? { duration: 0.12 } : motionTokens.snap}
-          >
-            <span>
-              <Icon name="calendar" size={12} />
-              {addDate
-                ? dayLabel(
-                    addDate,
-                    settings.language,
-                    board?.context.today,
-                  )
-                : t("today")}
-            </span>
-            <button
-              className="text-button"
-              type="button"
-              onClick={() => edit(undefined, quick, true)}
-            >
-              {t("details")}
-            </button>
-            <span>↵</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </motion.form>
+    <PanelQuickAdd
+      quick={quickAdd}
+      revealRef={route === "list" ? quickReveal : undefined}
+      windowsHome={windowsHome}
+      smart={smartQuick}
+      addDate={addDate}
+      today={board?.context.today}
+      hasBoard={!!board}
+      language={settings.language}
+      online={connection.online}
+      saving={saving}
+      reduced={!!reduced}
+      stillOnPage={() => activePage.current.route === route}
+      run={run}
+      notify={notify}
+      onCapture={(text) => beginCapture(text, true)}
+      onCompose={(title) => edit(undefined, title, true)}
+    />
   );
   return (
     <main className="panel-shell" data-route={route}
@@ -922,10 +580,10 @@ export function Panel() {
         if (native && platform === "windows" && event.target instanceof Element &&
             needsPanelFocus(event.currentTarget, event.target))
           void focusPanel().catch(error => setError(String(error)));
-        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickFocusRevision.current++;
+        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickAdd.focusRevision.current++;
       }}
       onFocusCapture={(event) => {
-        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickFocusRevision.current++;
+        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickAdd.focusRevision.current++;
       }}
     >
       {native && (
@@ -953,46 +611,16 @@ export function Panel() {
         </>
       )}
 
-      {taskDrag.drag && (
-        <div
-          aria-hidden="true"
-          inert
-          className={`drag-card graphite ${taskDrag.drag.landing ? "landing" : ""}`}
-          style={{
-            position: "fixed",
-            left: taskDrag.drag.x,
-            top: taskDrag.drag.y,
-            width: taskDrag.drag.width,
-            pointerEvents: "none",
-            zIndex: 40,
-            transform: taskDrag.drag.landing
-              ? `translate(${taskDrag.drag.landing.x - taskDrag.drag.x}px, ${taskDrag.drag.landing.y - taskDrag.drag.y}px)`
-              : undefined,
-          }}
-        >
-          <TaskRow
-            task={taskDrag.drag.task}
-            disabled={false}
-            onOpen={() => {}}
-            onComplete={async () => {}}
-          />
-        </div>
-      )}
+      {taskDrag.drag && <DragCard drag={taskDrag.drag} />}
       {pendingDelete && (
-        <div className="confirmation frost" role="alertdialog" aria-label={deleteConfirmText(settings.language).title}>
-          <h3>{deleteConfirmText(settings.language).title}</h3>
-          <p>{deleteConfirmText(settings.language).body}</p>
-          <button
-            className="pill danger"
-            disabled={!connection.online || saving}
-            onClick={() => void confirmDelete(pendingDelete)}
-          >
-            {deleteConfirmText(settings.language).confirm}
-          </button>
-          <button className="text-button" ref={deleteCancel} onClick={closeDelete}>
-            {deleteConfirmText(settings.language).cancel}
-          </button>
-        </div>
+        <DeleteConfirmation
+          task={pendingDelete}
+          language={settings.language}
+          disabled={!connection.online || saving}
+          cancelRef={deleteCancel}
+          onConfirm={(task) => void confirmDelete(task)}
+          onCancel={closeDelete}
+        />
       )}
       {pendingReschedule && (
         <RescheduleDialog tasks={[pendingReschedule.task]} date={pendingReschedule.date} dateLocked={pendingReschedule.locked}
@@ -1006,301 +634,67 @@ export function Panel() {
           }} />
       )}
       {pendingMove && (
-        <div className="confirmation frost" role="alertdialog">
-          <h3>{t("pastDeadlineTitle")}</h3>
-          <p>
-            {p.pastDeadlineBody(pendingMove.title, dayLabel(pendingMove.input.targetGroup, settings.language, board?.context.today))}
-          </p>
-          <button
-            className="pill"
-            onClick={() =>
-              void run(async () => {
-                const result = await client.moveTask(
-                  pendingMove.id,
-                  { ...pendingMove.input, allowPastDeadline: true },
-                  { idempotencyKey: crypto.randomUUID() },
-                );
-                announceMove(pendingMove.input, result.undoToken);
-                setPendingMove(null);
-              })
-            }
-          >
-            {t("keepDeadline")}
-          </button>
-          <button className="text-button" onClick={() => setPendingMove(null)}>
-            {t("cancelAction")}
-          </button>
-        </div>
+        <PastDeadlineConfirmation
+          move={pendingMove}
+          language={settings.language}
+          today={board?.context.today}
+          onConfirm={() =>
+            void run(async () => {
+              const result = await client.moveTask(
+                pendingMove.id,
+                { ...pendingMove.input, allowPastDeadline: true },
+                { idempotencyKey: crypto.randomUUID() },
+              );
+              announceMove(pendingMove.input, result.undoToken);
+              setPendingMove(null);
+            })
+          }
+          onCancel={() => setPendingMove(null)}
+        />
       )}
-      <motion.header className={`tile ${route === "settings" ? "" : "graphite"} panel-header`} data-route={route} ref={headerReveal}>
-        <div className="brand" onPointerDown={(event) => {
-          if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
-          event.preventDefault();
-          void startDrag().catch((error) => setError(String(error)));
-        }}>
-          {route === "list" ? (
-            <Mark />
-          ) : (
-            <button
-              className="icon-button back-button"
-              onClick={back}
-              aria-label={t("cancel")}
-              title={`${t("cancel")} (${chord("[")})`}
-            >
-              <Icon name="back" />
-            </button>
-          )}
-          <span>{route === "settings" ? t("settings") : "TodoCue"}</span>
-          <div
-            className="drag-zone"
-            aria-hidden="true"
-          />
-          {route === "list" && (
-            <button className="icon-button" onClick={() => navigate("tools")}
-              aria-label={toolLabel("tools", settings.language)} title={`${toolLabel("tools", settings.language)} (${chord(settings.commandKey.toUpperCase())})`}>
-              <Icon name="tools" />
-            </button>
-          )}
-          {route === "list" && (
-            <button
-              className="icon-button"
-              onClick={() => {
-                setQuickDate(board?.context.today);
-                navigate("calendar");
-              }}
-              aria-label={t("openCalendar")}
-              title={`${t("openCalendar")} (${chord("⇧K")})`}
-            >
-              <Icon name="calendar" />
-            </button>
-          )}
-          <button
-            className={`icon-button ${panelPinned ? "is-pinned" : ""}`}
-            onClick={() => setPanelPinned((value) => !value)}
-            aria-label={t("pinPanel")}
-            aria-pressed={panelPinned}
-            title={
-              platform === "windows" ? panelPinned
-                ? t("unpinPanelWindows")
-                : t("pinPanelWindows")
-              : panelPinned
-                ? t("unpinPanel")
-                : t("pinPanelHint")
-            }
-          >
-            <Icon name="pin" />
-          </button>
-          <button
-            className="icon-button"
-            onClick={() => setMenuOpen((value) => !value)}
-            aria-expanded={menuOpen}
-            aria-label={t("moreActions")}
-            title={t("moreActions")}
-          >
-            <Icon name="more" />
-          </button>
-          <button
-            className="icon-button"
-            onClick={() => void hidePanel()}
-            aria-label={t("hide")}
-            title={platform === "windows"
-              ? t("hidePanelWindows")
-              : t("hidePanelHint")}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
-        <AnimatePresence initial={false} mode="popLayout">
-        {route === "list" ? (
-          <HeaderSwap key="list" reduced={!!reduced}>
-            {platform === "windows" ? (
-              <WindowsHomeHeader view={view} label={t} onView={setView} language={settings.language}
-                onCompleted={() => navigate("completed")} context={board?.context} count={count} completed={completed} />
-            ) : (
-              <>
-                <nav className="tabs" aria-label={t("taskViews")}>
-                  <div className="tab-dots">
-                    {(["today", "upcoming", "all"] as const).map((tab) => (
-                      <button
-                        key={tab}
-                        onClick={() => setView(tab)}
-                        aria-label={t(tab)}
-                        aria-current={view === tab ? "page" : undefined}
-                      >
-                        <span className="dot-ring" />
-                        {view === tab && (
-                          <motion.span
-                            className="dot-active"
-                            layoutId={reduced ? undefined : "selected-view"}
-                            transition={motionTokens.snap}
-                          />
-                        )}
-                        <span className="dot-center" />
-                      </button>
-                    ))}
-                  </div>
-                  <div className="tab-labels">
-                    {(["today", "upcoming", "all"] as const).map((tab, i) => (
-                      <span key={tab}>
-                        {i > 0 && <span className="tab-separator">·</span>}
-                        <button
-                          onClick={() => setView(tab)}
-                          className={view === tab ? "selected" : ""}
-                          aria-hidden="true"
-                          tabIndex={-1}
-                        >
-                          {t(tab)}
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                </nav>
-                <div className="instrument">
-                  <Numeral value={count} />
-                  <div className="instrument-caption">
-                    <strong>
-                      {view === "upcoming" ? t("captionUpcoming") : t("captionTodos")}
-                    </strong>
-                    <time>
-                      {view === "today"
-                        ? `${board ? new Intl.DateTimeFormat(settings.language, { month: "long", day: "numeric", weekday: "short", timeZone: board.context.timezone }).format(new Date(board.context.now)) : "—"} · ${t("completed")} ${completed}`
-                        : view === "all"
-                          ? t("byProject")
-                          : t("byPlanDate")}
-                    </time>
-                  </div>
-                </div>
-              </>
-            )}
-          </HeaderSwap>
-        ) : (
-          route !== "detail" && (
-            <HeaderSwap key={route} reduced={!!reduced}>
-            <h1 className="page-heading">
-              {isTool(route) ? toolLabel(route, settings.language) : route === "settings"
-                ? t("preferences")
-                : route === "calendar"
-                  ? t("calendar")
-                  : route === "completed"
-                    ? t("completed")
-                    : route === "periodic"
-                      ? t("periodicReminders")
-                      : route === "periodicForm"
-                        ? periodicDraft.original
-                          ? t("editPeriodic")
-                          : t("addReminder")
-                        : selected
-                          ? t("edit")
-                          : t("rememberOne")}
-            </h1>
-            </HeaderSwap>
-          )
-        )}
-        </AnimatePresence>
-        {!connection.online && (
-          <OfflineBanner
-            language={settings.language}
-            message={connection.message}
-            retrying={retrying}
-            onRetry={() => {
-              setRetrying(true);
-              void reconnect().catch((error) => setError(String(error))).finally(() => setRetrying(false));
-            }}
-          />
-        )}
-      </motion.header>
+      <PanelHeader
+        route={route}
+        view={view}
+        onView={setView}
+        reduced={!!reduced}
+        revealRef={headerReveal}
+        language={settings.language}
+        commandKey={settings.commandKey}
+        board={board}
+        count={count}
+        completed={completed}
+        pinned={panelPinned}
+        onTogglePin={() => setPanelPinned((value) => !value)}
+        menuOpen={menuOpen}
+        onToggleMenu={() => setMenuOpen((value) => !value)}
+        editingPeriodic={!!periodicDraft.original}
+        editingTask={!!selected}
+        connection={connection}
+        retrying={retrying}
+        onRetry={() => {
+          setRetrying(true);
+          void reconnect().catch((error) => setError(String(error))).finally(() => setRetrying(false));
+        }}
+        onBack={back}
+        onNavigate={navigate}
+        onOpenCalendar={() => {
+          setQuickDate(board?.context.today);
+          navigate("calendar");
+        }}
+        onError={setError}
+      />
       {menuOpen && (
-        <div
-          className="header-menu graphite"
-          onMouseLeave={() => setMenuOpen(false)}
-        >
-          <button
-            disabled={!connection.online}
-            onClick={() => {
-              edit();
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="plus" />
-            {t("newTask")}
-          </button>
-          <button
-            disabled={!connection.online}
-            onClick={() => {
-              editPeriodic();
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="clock" />
-            {t("addReminder")}
-          </button>
-          <button
-            onClick={() => {
-              navigate("periodic");
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="repeat" />
-            {t("periodicRemindersMenu")}
-          </button>
-          <button
-            onClick={() => {
-              navigate("completed");
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="check" />
-            {t("completed")}…
-          </button>
-          <button
-            onClick={() => {
-              navigate("settings");
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="settings" />
-            {t("settings")}
-          </button>
-          <button
-            onClick={() => {
-              void refresh();
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="repeat" />
-            {t("refresh")}
-          </button>
-          <button
-            onClick={() => {
-              void client
-                .export()
-                .then((bundle) =>
-                  exportJson(
-                    `todocue-export-${new Date().toLocaleDateString("sv-SE")}.json`,
-                    JSON.stringify(bundle, null, 2),
-                  ),
-                )
-                .then((path) => {
-                  const name = path.split(/[\\/]/).pop() ?? path;
-                  notify({ message: p.exportedTo(name) });
-                })
-                .catch((failure) => setError(String(failure)));
-              setMenuOpen(false);
-            }}
-          >
-            ↓ {t("exportJson")}
-          </button>
-          <div className="header-menu-divider" role="separator" />
-          <button
-            onClick={() => {
-              setMenuOpen(false);
-              void quitApp();
-            }}
-          >
-            <Icon name="power" />
-            {t("quitApp")}
-          </button>
-        </div>
+        <PanelHeaderMenu
+          language={settings.language}
+          online={connection.online}
+          onClose={() => setMenuOpen(false)}
+          onNewTask={() => edit()}
+          onNewPeriodic={() => editPeriodic()}
+          onNavigate={navigate}
+          onRefresh={() => void refresh()}
+          onNotify={notify}
+          onError={setError}
+        />
       )}
       <div className="page-stage">
         <AnimatePresence initial={false}>
@@ -1316,7 +710,7 @@ export function Panel() {
               openTask={openTask} startFocus={startFocus} refresh={refresh} initialText={captureSeed.text}
               onTool={name => name === "capture" ? beginCapture("") : navigate(name)}
               onDone={() => {
-                if (captureSeed.quick) { clearQuick(); quickRequest.current.edited(); }
+                if (captureSeed.quick) { quickAdd.clear(); quickAdd.request.current.edited(); }
                 setCaptureSeed({ text: "", quick: false });
                 back();
               }} /> : <NotFoundPage language={settings.language} loading onBack={back} />)}
@@ -1365,270 +759,47 @@ export function Panel() {
                         />
                       )}
                     </AnimatePresence>
-                    <AnimatePresence initial={false} mode="popLayout">
-                    {showNext && next && (platform === "windows" ? (
-                      <motion.section key="next-row" className="win-next" ref={nextReveal}>
-                        <h3>{t("next")}</h3>
-                        <TaskRow task={next} today={board?.context.today} disabled={!connection.online || saving}
-                          onOpen={openTask} onMenu={openTaskMenu} onComplete={task => complete(task, true)} />
-                      </motion.section>
-                    ) : (
-                      <motion.section
-                        key="next-card"
-                        className="tile frost next-card"
-                        {...menuTriggers((anchor) => openTaskMenu(next, anchor))}
-                        ref={nextReveal}
-                        style={{ originY: 0 }}
-                        initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-                        transition={reduced ? { duration: 0.12 } : motionTokens.list}
-                      >
-                        <div className="next-heading">
-                          <span className="eyebrow">NEXT</span>
-                          <span>{t("next")}</span>
-                          <span className="next-reason">
-                            {board?.next.next?.group === "overdue"
-                              ? t("overdue")
-                              : board?.next.next?.group === "due_today"
-                                ? t("must")
-                                : board?.next.next?.group ===
-                                    "scheduled_reached"
-                                  ? t("plannedTimeReached")
-                                  : t("unscheduled")}
-                          </span>
-                        </div>
-                        <div className="next-body">
-                          <div className="next-swap">
-                          <AnimatePresence initial={false} mode="popLayout">
-                          <VerticalSwap key={next.id} reduced={!!reduced}>
-                            <button
-                              className={`next-title ${finishing.has(next.id) ? "finishing-title" : ""}`}
-                              onClick={() => openTask(next)}
-                            >
-                              {next.title}
-                            </button>
-                            <TaskMetadata
-                              task={next}
-                              language={settings.language}
-                              today={board?.context.today}
-                            />
-                            <div className="next-actions">
-                              <button
-                                className="pill"
-                                disabled={
-                                  !connection.online ||
-                                  saving ||
-                                  finishing.has(next.id)
-                                }
-                                onClick={() => void complete(next)}
-                              >
-                                <span className="orange-disc">
-                                  <Icon name="check" />
-                                </span>
-                                {t("complete")}
-                              </button>
-                              <button
-                                className="icon-button"
-                                onClick={() => openTask(next)}
-                                aria-label={t("details")}
-                              >
-                                <Icon name="open" />
-                              </button>
-                            </div>
-                          </VerticalSwap>
-                          </AnimatePresence>
-                          </div>
-                          <Gauge
-                            completed={completed}
-                            total={count + completed}
-                          />
-                        </div>
-                      </motion.section>
-                    ))}
-                    </AnimatePresence>
-                    <motion.section
-                      layout="position"
-                      transition={reduced ? { duration: 0.12 } : motionTokens.list}
-                      ref={listReveal}
-                      className="tile graphite task-list"
-                      aria-label={t(view)}
-                    >
-                      {view === "all" && (
-                        <div className="search-field">
-                          <Icon name="search" />
-                          <input
-                            aria-label={t("searchTasks")}
-                            placeholder={t("searchPlaceholder")}
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                          />
-                          {search && (
-                            <button
-                              type="button"
-                              className="search-clear"
-                              aria-label={t("clearSearch")}
-                              title={t("clearSearch")}
-                              onClick={() => setSearch("")}
-                            >
-                              <Icon name="close" size={10} />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      <AnimatePresence initial={false} mode="popLayout">
-                      <TabSwap key={view} direction={viewDirection} reduced={!!reduced}>
-                      {view === "all" && search.trim() && (
-                        <p className="search-hint">
-                          {t("searchHint")}
-                        </p>
-                      )}
-                      {!board && connection.online ? (
-                        <div className="skeleton" />
-                      ) : visibleCount === 0 && !(view === "today" && next) ? (
-                        !board ? (
-                          <EmptyState
-                            icon="clock"
-                            title={t("connectFirst")}
-                          />
-                        ) : platform === "windows" ? (
-                          <WindowsEmpty view={view} language={settings.language} completed={completed}
-                            searching={view === "all" && !!search.trim()} />
-                        ) : (
-                          <EmptyState {...emptyCopy(view, !!search.trim(), completed, settings.language)}
-                            onAction={view !== "upcoming" && !search.trim() ? () => quickInput.current?.focus() : undefined}
-                          />
-                        )
-                      ) : (
-                        groups
-                          .filter(
-                            (group) => group.tasks.length || view === "all",
-                          )
-                          .map((group) => (
-                            <section key={group.key}>
-                              {group.label && (
-                                <h3
-                                  data-drop-group={group.key}
-                                  data-before-id={group.tasks[0]?.id ?? ""}
-                                >
-                                  {group.label}
-                                  <span>{group.tasks.length}</span>
-                                  {board?.ordering.groups.some(
-                                    (order) =>
-                                      order.view === view &&
-                                      order.group === group.key &&
-                                      order.taskIds.length > 0,
-                                  ) && (
-                                    <button
-                                      className="group-reset"
-                                      disabled={
-                                        !connection.online ||
-                                        saving ||
-                                        !!taskDrag.drag
-                                      }
-                                      onClick={() =>
-                                        void run(async () => {
-                                          const result =
-                                            await client.resetOrder({
-                                              view,
-                                              group: group.key,
-                                              expectedRevision:
-                                                board!.ordering.revision,
-                                            });
-                                          notify({
-                                            message: t("orderRestored"),
-                                            undo: { kind: "order", token: result.undoToken },
-                                          });
-                                        })
-                                      }
-                                      aria-label={p.restoreOrderIn(group.label)}
-                                      title={t("manualOrder")}
-                                    >
-                                      <Icon name="repeat" size={10} />
-                                    </button>
-                                  )}
-                                </h3>
-                              )}
-                              <TaskWindow
-                                tasks={group.tasks}
-                                dragging={!!taskDrag.drag}
-                                renderTask={task => (
-                                  <TaskRow
-                                    group={group.key}
-                                    dragging={
-                                      taskDrag.drag?.task.id === task.id
-                                    }
-                                    showProject={view !== "all"}
-                                    compactToday={windowsHome && view === "today"}
-                                    today={board?.context.today}
-                                    onDrag={(task, event) =>
-                                      taskDrag.begin(task, group.key, event)
-                                    }
-                                    key={task.id}
-                                    task={task}
-                                    disabled={!connection.online || saving}
-                                    completingExternal={finishing.has(task.id)}
-                                    onComplete={async (task) => {
-                                      return complete(task, true);
-                                    }}
-                                    onOpen={openTask}
-                                    onMenu={openTaskMenu}
-                                  />
-                                )}
-                              />
-                              <div
-                                className="group-end"
-                                data-drop-group={group.key}
-                                data-before-id=""
-                              />
-                            </section>
-                          ))
-                      )}
-                      {view === "today" && completed > 0 && (
-                        <div className="completed-today">
-                          <div className="completed-today-heading">
-                            <button
-                              aria-expanded={completedExpanded}
-                              aria-label={p.toggleCompletedToday(completedExpanded)}
-                              onClick={() =>
-                                setCompletedExpanded((value) => !value)
-                              }
-                            >
-                              <Icon
-                                name="chevron"
-                                size={10}
-                                style={{
-                                  transform: completedExpanded
-                                    ? "rotate(90deg)"
-                                    : undefined,
-                                }}
-                              />
-                              {t("completedToday")}{" "}
-                              {completed}
-                            </button>
-                            <button onClick={() => navigate("completed")}>
-                              {t("viewAll")}
-                            </button>
-                          </div>
-                          <TaskWindow
-                            tasks={completedExpanded ? board?.today.completed ?? [] : []}
-                            renderTask={task => (
-                              <TaskRow
-                                key={task.id}
-                                task={task}
-                                today={board?.context.today}
-                                disabled={!connection.online || saving}
-                                onOpen={openTask}
-                                onMenu={openTaskMenu}
-                                onComplete={(task) => complete(task, true)}
-                              />
-                            )}
-                          />
-                        </div>
-                      )}
-                      </TabSwap>
-                      </AnimatePresence>
-                    </motion.section>
+                    <PanelNext
+                      next={next}
+                      show={!!showNext}
+                      board={board}
+                      language={settings.language}
+                      online={connection.online}
+                      saving={saving}
+                      finishing={finishing}
+                      reduced={!!reduced}
+                      count={count}
+                      completed={completed}
+                      revealRef={nextReveal}
+                      actions={rowActions}
+                    />
+                    <PanelTaskList
+                      view={view}
+                      viewDirection={viewDirection}
+                      board={board}
+                      groups={groups}
+                      visibleCount={visibleCount}
+                      hasNext={!!next}
+                      completed={completed}
+                      search={search}
+                      onSearch={setSearch}
+                      completedExpanded={completedExpanded}
+                      onToggleCompleted={() => setCompletedExpanded((value) => !value)}
+                      language={settings.language}
+                      online={connection.online}
+                      saving={saving}
+                      finishing={finishing}
+                      reduced={!!reduced}
+                      windowsHome={windowsHome}
+                      drag={taskDrag.drag}
+                      onDrag={taskDrag.begin}
+                      revealRef={listReveal}
+                      run={run}
+                      notify={notify}
+                      onFocusQuickAdd={() => quickAdd.input.current?.focus()}
+                      onViewCompleted={() => navigate("completed")}
+                      actions={rowActions}
+                    />
                   </motion.div>
                 )}
                 {!windowsHome && quickForm}
@@ -1818,7 +989,7 @@ export function Panel() {
                           ? "detail"
                           : (previous?.route ?? "list"),
                       );
-                      clearQuick();
+                      quickAdd.clear();
                     }
                   } else if (activePage.current.route === "form" && ownDraft) {
                     // Reopening the same logical draft creates a new mounted form. Its own earlier
@@ -1854,85 +1025,17 @@ export function Panel() {
           </RouteSurface>
         </AnimatePresence>
       </div>
-      <AnimatePresence mode={platform === "windows" ? "wait" : "sync"}>
-        {toast && (
-          <motion.aside
-            key={toast.id}
-            className={platform === "windows" ? "operation-feedback" : `toast graphite ${toast.kind === "error" ? "toast-error" : ""} ${route !== "list" && route !== "calendar" ? "toast-top" : ""}`}
-            role={toast.kind === "error" ? "alert" : "status"}
-            aria-atomic="true"
-            style={{ transformOrigin: route !== "list" && route !== "calendar" ? "top" : "bottom" }}
-            initial={
-              reduced || platform === "windows"
-                ? { opacity: 0 }
-                : { opacity: 0, y: route !== "list" && route !== "calendar" ? -16 : 16, scale: 0.96 }
-            }
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={
-              reduced || platform === "windows"
-                ? { opacity: 0, transition: { duration: 0.12 } }
-                : { opacity: 0, scale: 0.96, transition: { duration: 0.14, ease: "easeIn" } }
-            }
-            transition={reduced || platform === "windows" ? { duration: 0.12 } : motionTokens.settle}
-          >
-            {platform === "windows" && <span className="feedback-symbol" aria-hidden="true">{toast.kind === "error" ? "!" : <Icon name="check" size={13} />}</span>}
-            <span className="toast-message">{toast.message}</span>
-            {toast.undo && (
-              <button
-                className="toast-undo"
-                disabled={!connection.online || saving || !!taskDrag.drag}
-                title={`${t("undo")} (${chord("Z")})`}
-                onClick={() => void undoAction(toast.undo!)}
-              >
-                {t("undo")}
-              </button>
-            )}
-            <button
-              className="toast-close"
-              aria-label={t("dismiss")}
-              onClick={() => dismiss(toast.id)}
-            >
-              <Icon name="close" size={platform === "windows" ? 14 : 10} />
-            </button>
-          </motion.aside>
-        )}
-      </AnimatePresence>
+      <PanelToast
+        toast={toast}
+        route={route}
+        reduced={!!reduced}
+        language={settings.language}
+        undoDisabled={!connection.online || saving || !!taskDrag.drag}
+        onUndo={(action) => void undoAction(action)}
+        onDismiss={dismiss}
+      />
       {contextMenu.node}
     </main>
   );
 }
 
-function RouteSurface({
-  children,
-  reduced,
-  depth,
-  reveal,
-}: {
-  children: import("react").ReactNode;
-  reduced: boolean;
-  depth: number;
-  reveal?: import("react").RefObject<HTMLDivElement | null>;
-}) {
-  const present = useIsPresent();
-  return (
-    <motion.div
-      className="page-content"
-      inert={!present}
-      aria-hidden={!present}
-      ref={reveal}
-      style={{ zIndex: depth }}
-      initial={{ y: reduced ? 0 : 14, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      exit={{
-        opacity: 0,
-        transition: { duration: reduced ? 0.12 : 0.1, ease: "easeIn" },
-      }}
-      transition={{
-        y: spring(0.34, 0.9),
-        opacity: { duration: 0.12, ease: "easeOut" },
-      }}
-    >
-      {children}
-    </motion.div>
-  );
-}
