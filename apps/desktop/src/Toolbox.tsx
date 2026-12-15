@@ -1,6 +1,7 @@
 import { Component, lazy, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons.js";
 import { platform } from "./platform.js";
+import { translate } from "./i18n.js";
 import type { WorkspaceProps } from "./workspace.js";
 import "./toolbox.css";
 
@@ -44,9 +45,7 @@ export class PageBoundary extends Component<{ children: ReactNode; language: str
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
     if (!this.state.failed) return this.props.children;
-    return <p role="alert" className="tool-status">{this.props.language === "en"
-      ? "Unable to open this page. Go back and try again or restart TodoCue."
-      : "暂时无法打开此页。请返回重试，或重新启动 TodoCue。"}</p>;
+    return <p role="alert" className="tool-status">{translate(this.props.language)("pageUnavailable")}</p>;
   }
 }
 

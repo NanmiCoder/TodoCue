@@ -8,6 +8,7 @@ import {
 } from "@todocue/client";
 import { RuntimeEvent, type RuntimeEvent as Event } from "@todocue/shared";
 import { revealKind, type RevealMode } from "./model.js";
+import { translate } from "./i18n.js";
 
 export interface ConnectionState {
   online: boolean;
@@ -269,7 +270,7 @@ export async function requestNotificationPermission(language: string): Promise<s
 }
 export async function openNotificationSettings(language: string): Promise<string> {
   const { ok } = await client.openNotificationSettings();
-  if (ok) return language === "en" ? "Opened the system notification settings" : "已打开系统通知设置";
+  if (ok) return translate(language)("notificationSettingsOpened");
   return openSettingsFailureLabel(platform, language);
 }
 export async function sendTestNotification(language: string): Promise<string> {

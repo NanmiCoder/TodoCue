@@ -1,6 +1,7 @@
 import type { CreateTaskInput } from "@todocue/shared";
 import { capturePayload, captureProblem, parseCapture, type CaptureClock, type CaptureDraft } from "./captureParser.js";
 import { describeError, errorCode } from "./errors.js";
+import { translate } from "./i18n.js";
 
 export interface CaptureRow {
   key: string;
@@ -42,7 +43,7 @@ export async function submitCaptures(rows: CaptureRow[], language: string, write
       if (row.draft.estimate !== "") await writer.saveEstimate(savedId, Number(row.draft.estimate));
     } catch (error) {
       const message = errorCode(error) === "IDEMPOTENCY_MISMATCH"
-        ? (language === "en" ? "The original task was saved. Check it on your board." : "原任务已保存，请在任务列表中检查。")
+        ? translate(language)("originalTaskSaved")
         : describeError(error, language);
       failed.push({ ...row, savedId, error: message });
     }

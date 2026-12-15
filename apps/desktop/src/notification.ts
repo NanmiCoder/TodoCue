@@ -1,5 +1,6 @@
 import type { DoctorReport, Reminder } from "@todocue/shared";
 import type { Platform } from "./platform.js";
+import { phrases, translate } from "./i18n.js";
 
 /**
  * One notification story for every host. macOS reports an authorization decision from the
@@ -148,14 +149,10 @@ export function notificationStatus(notifier: Notifier | undefined, platform: Pla
 
 /** Result sentence after "测试通知". */
 export function testResultLabel(result: { ok: boolean; channel?: string | null }, language: string, platform?: Platform): string {
-  if (!result.ok) return language === "en" ? "Could not send" : "发送失败";
-  if (result.channel === "windows-toast" || platform === "windows") return language === "en"
-    ? "Submitted to Windows. If no banner appears, check Notification Center, TodoCue’s banners and Do not disturb."
-    : "已提交给 Windows。若未弹出，请查看通知中心，并检查 TodoCue 的通知横幅和勿扰设置。";
+  if (!result.ok) return translate(language)("sendFailed");
+  if (result.channel === "windows-toast" || platform === "windows") return translate(language)("windowsNotificationSubmitted");
   // "Submitted" is all the runtime can know: whether the system then shows it depends on Focus and the alert style.
-  return language === "en"
-    ? `Handed to the system (${result.channel ?? "?"}). If you don't see it, check Focus mode and the notification style.`
-    : `已提交给系统（${result.channel ?? "?"}），没看到的话请检查专注模式和通知样式`;
+  return phrases(language).systemNotificationSubmitted(result.channel ?? "?");
 }
 
 /** Result sentence after asking for permission. */

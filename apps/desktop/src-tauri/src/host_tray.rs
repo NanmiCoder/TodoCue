@@ -1,6 +1,6 @@
 //! What the menu-bar / tray entry says. The menu is rebuilt from `TrayState`, which the notch
 //! WebView pushes whenever the board, connection or language changes. Everything here is pure so
-//! it can be tested on any platform; `lib.rs` turns the entries into native menu items.
+//! it can be tested on any platform; `tray.rs` turns the entries into native menu items.
 
 use serde::Deserialize;
 use std::time::{Duration, Instant};

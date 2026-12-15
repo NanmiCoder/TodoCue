@@ -5,6 +5,7 @@ import { Icon } from "./icons.js";
 import { isCompositionKey } from "./quickAdd.js";
 import { menuTriggers, useContextMenu } from "./ContextMenu.js";
 import { attachmentMenuItems } from "./taskMenu.js";
+import { translate } from "./i18n.js";
 
 export type PreviewFile = Pick<Attachment, "name" | "mediaType"> & { id?: string };
 export interface FilePreview { file: PreviewFile; data: string; taskId?: string }
@@ -46,13 +47,13 @@ function AttachmentTile({ taskId, file, online, language, onOpen, onError, onRem
   return <div className={`attachment-tile ${image ? "attachment-image" : "attachment-file"}`}
     {...menuTriggers(anchor => menu.open(anchor, attachmentMenuItems({ language, available: online || !!data, save }), file.name))}>
     {menu.node}
-    <button type="button" disabled={!online && !data} aria-label={`${language === "en" ? "Preview attachment" : "预览附件"} ${file.name}`}
+    <button type="button" disabled={!online && !data} aria-label={`${translate(language)("previewAttachment")} ${file.name}`}
       onClick={() => data ? onOpen({ file, data, taskId }) : void client.getAttachment(taskId, file.id).then(result => onOpen({ file, data: result.dataBase64, taskId })).catch(error => onError(String(error)))}>
       {data && image ? <img src={`data:${file.mediaType};base64,${data}`} alt={file.name} /> : <Icon name="paperclip" size={22} />}
       {!image && <span>{file.name}<small>{Math.ceil(file.size / 1024)} KB</small></span>}
     </button>
     {image && <span className="attachment-caption">{file.name}</span>}
-    {onRemove && <button type="button" className="attachment-remove" aria-label={`${language === "en" ? "Remove attachment" : "移除附件"} ${file.name}`} onClick={() => onRemove(file)}>{language === "en" ? "Remove" : "移除"}</button>}
+    {onRemove && <button type="button" className="attachment-remove" aria-label={`${translate(language)("removeAttachment")} ${file.name}`} onClick={() => onRemove(file)}>{translate(language)("remove")}</button>}
   </div>;
 }
 
