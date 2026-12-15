@@ -269,6 +269,46 @@ export const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 8,
+    // The scheduler's per-reminder delivery state (medium-priority preview, quiet-hours deferral,
+    // high-priority follow-ups) moves from the `reminder.delivery` settings JSON onto the reminder rows.
+    name: "reminder_delivery_columns",
+    up(db) {
+      for (const table of ["reminders", "trash_reminders"]) {
+        db.exec(`
+          ALTER TABLE ${table} ADD COLUMN previewed INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE ${table} ADD COLUMN deferred INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE ${table} ADD COLUMN follow_up_at TEXT;
+          ALTER TABLE ${table} ADD COLUMN follow_up_round INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE ${table} ADD COLUMN follow_up_version INTEGER;
+        `);
+      }
+      db.exec("CREATE INDEX reminders_follow_up_idx ON reminders(follow_up_at) WHERE follow_up_at IS NOT NULL");
+      const raw = db.prepare("SELECT value FROM settings WHERE key = 'reminder.delivery'").pluck().get();
+      let state: unknown = null;
+      try {
+        state = typeof raw === "string" ? JSON.parse(raw) : null;
+      } catch {
+        // Malformed state is dropped: at worst a preview or follow-up is shown once more.
+      }
+      if (state && typeof state === "object" && !Array.isArray(state)) {
+        const update = db.prepare(`UPDATE reminders SET previewed = ?, deferred = ?, follow_up_at = ?, follow_up_round = ?,
+          follow_up_version = ? WHERE id = ?`);
+        const int = (value: unknown, min: number): value is number => Number.isSafeInteger(value) && (value as number) >= min;
+        for (const [id, entry] of Object.entries(state as Record<string, unknown>)) {
+          if (!entry || typeof entry !== "object") continue;
+          const { previewed, deferred, followUp } = entry as { previewed?: unknown; deferred?: unknown; followUp?: { at?: unknown; round?: unknown; version?: unknown } };
+          const follow = followUp && typeof followUp === "object" && int(followUp.at, 0) && int(followUp.round, 1) && int(followUp.version, 1)
+            && followUp.at <= 8.64e15 ? followUp as { at: number; round: number; version: number } : null;
+          if (previewed !== true && deferred !== true && !follow) continue;
+          update.run(previewed === true ? 1 : 0, deferred === true ? 1 : 0, follow ? new Date(follow.at).toISOString() : null,
+            follow?.round ?? 0, follow?.version ?? null, id);
+        }
+      }
+      db.exec("DELETE FROM settings WHERE key = 'reminder.delivery'");
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = migrations[migrations.length - 1]!.version;

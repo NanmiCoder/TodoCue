@@ -56,7 +56,27 @@ export interface ReminderRow {
   next_attempt_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Scheduler delivery state (schema v8): the medium-priority 10-minute preview went out. */
+  previewed: number;
+  /** Became due during quiet hours / focus; delivered later in the "while quiet" summary. */
+  deferred: number;
+  /** Next high-priority follow-up (UTC ISO), its 1-based round, and the task version it was armed for. */
+  follow_up_at: string | null;
+  follow_up_round: number;
+  follow_up_version: number | null;
 }
+
+/** Schema version that added the delivery columns to `reminders` / `trash_reminders`. */
+export const REMINDER_DELIVERY_SCHEMA = 8;
+
+/** Initial value of each delivery column, as SQL. */
+export const REMINDER_DELIVERY_DEFAULTS: Readonly<Record<string, string>> = {
+  previewed: "0", deferred: "0", follow_up_at: "NULL", follow_up_round: "0", follow_up_version: "NULL",
+};
+
+/** `SET` list that puts a reminder's delivery state back to its initial value. */
+export const RESET_REMINDER_DELIVERY = Object.entries(REMINDER_DELIVERY_DEFAULTS)
+  .map(([column, value]) => `${column} = ${value}`).join(", ");
 
 export function taskFromRow(r: TaskRow): Task {
   return {

@@ -5,18 +5,20 @@ import { nextWorkdayStart, notificationContent, reminderPolicyState } from "./re
 import { reminderFromRow, type ReminderRow } from "./rows.js";
 import { endOfLocalDay, formatLocal } from "./time.js";
 
-const DELIVERY_KEY = "reminder.delivery";
 const PREVIEW_MS = 10 * 60_000;
 const FOLLOW_UP_MS = 5 * 60_000;
 const MAX_FOLLOW_UPS = 2;
 
+/** One reminder's delivery state, kept in the `reminders` delivery columns (schema v8). */
 interface DeliveryState {
   previewed?: boolean;
   deferred?: boolean;
   followUp?: { at: number; round: number; version: number };
 }
 
-type Deliveries = Record<string, DeliveryState>;
+/** A reminder queued for one delivery stage; `round` / `version` describe its follow-up, if any. */
+interface Pending { reminder: Reminder; round: number; version: number | null }
+interface Supplemental extends Pending { at: number; stage: "preview" | "followUp" }
 type PolicyState = ReturnType<typeof reminderPolicyState>;
 type Stage = "preview" | "due" | "missed" | "deferred" | "followUp";
 
@@ -260,108 +262,116 @@ export class Scheduler {
     return { retryInMs: delay, giveUpAt: new Date(new Date(r.fireAt).getTime() + this.giveUpAfterMs).toISOString() };
   }
 
-  private deliveryState(): Deliveries {
-    return JSON.parse(this.engine.getSetting(DELIVERY_KEY) ?? "{}");
+  /** Writes one reminder's delivery state; `null` puts it back to its initial value. */
+  private setDelivery(id: string, state: DeliveryState | null): void {
+    this.engine.statement(`UPDATE reminders SET previewed = ?, deferred = ?, follow_up_at = ?, follow_up_round = ?,
+      follow_up_version = ? WHERE id = ?`).run(state?.previewed ? 1 : 0, state?.deferred ? 1 : 0,
+      state?.followUp ? new Date(state.followUp.at).toISOString() : null, state?.followUp?.round ?? 0,
+      state?.followUp?.version ?? null, id);
   }
 
-  private supplemental(state: Deliveries, nowMs: number) {
+  /** Previews and follow-ups that are due now or later, read straight from the reminder rows. */
+  private supplemental(nowMs: number): Supplemental[] {
+    // CROSS JOIN keeps reminders as the outer loop so each branch walks its own index:
+    // the pending branch reminders_pending_idx, the follow-up branch reminders_follow_up_idx.
     const rows = this.engine.statement(`SELECT r.*, t.priority, t.version FROM reminders r CROSS JOIN tasks t ON t.id = r.task_id
-      WHERE t.status = 'todo' AND t.reminder_at = r.fire_at AND
-        ((r.status = 'pending' AND t.priority = 'medium' AND r.fire_at > ?)
-          OR r.id IN (SELECT key FROM json_each(?)))`).all(new Date(nowMs).toISOString(), JSON.stringify(state)) as
+      WHERE r.status = 'pending' AND r.fire_at > ? AND r.previewed = 0
+        AND t.status = 'todo' AND t.reminder_at = r.fire_at AND t.priority = 'medium'
+      UNION ALL
+      SELECT r.*, t.priority, t.version FROM reminders r CROSS JOIN tasks t ON t.id = r.task_id
+      WHERE r.follow_up_at >= ? AND r.status = 'submitted'
+        AND t.status = 'todo' AND t.reminder_at = r.fire_at AND t.priority = 'high' AND t.version = r.follow_up_version`)
+      .all(new Date(nowMs).toISOString(), new Date(nowMs - this.missedGraceMs).toISOString()) as
       (ReminderRow & Pick<Task, "priority" | "version">)[];
-    const active = new Set<string>();
-    const events: { reminder: Reminder; at: number; stage: "preview" | "followUp" }[] = [];
+    const events: Supplemental[] = [];
     for (const row of rows) {
-      const entry = state[row.id];
       if (row.status === "pending") {
-        active.add(row.id);
         const at = Date.parse(row.fire_at) - PREVIEW_MS;
-        if (row.priority === "medium" && !entry?.previewed && Date.parse(row.created_at) <= at
-          && nowMs < Date.parse(row.fire_at) && nowMs - at <= this.missedGraceMs) {
-          events.push({ reminder: reminderFromRow(row), at, stage: "preview" });
+        if (Date.parse(row.created_at) <= at && nowMs - at <= this.missedGraceMs) {
+          events.push({ reminder: reminderFromRow(row), at, stage: "preview", round: 0, version: row.version });
         }
-      } else if (row.status === "submitted" && row.priority === "high" && entry?.followUp?.version === row.version
-        && nowMs - entry.followUp.at <= this.missedGraceMs) {
-        active.add(row.id);
-        events.push({ reminder: reminderFromRow(row), at: entry.followUp.at, stage: "followUp" });
+      } else {
+        const at = Date.parse(row.follow_up_at!);
+        if (nowMs - at <= this.missedGraceMs) {
+          events.push({ reminder: reminderFromRow(row), at, stage: "followUp", round: row.follow_up_round, version: row.version });
+        }
       }
     }
-    for (const id of Object.keys(state)) if (!active.has(id)) delete state[id];
     return events;
   }
 
   private nextTaskWake(): number {
     const now = this.engine.now();
-    const state = this.deliveryState();
     const policy = reminderPolicyState(this.home, now);
     const transition = policy.quietUntil ?? (policy.policy && nextWorkdayStart(policy.policy, now));
     this.quietTransitionAt = transition ? Date.parse(transition) : Infinity;
     let next = this.engine.nextReminderAtMs();
     if (policy.busy && next <= now.getTime()) {
       next = Infinity;
-      const rows = this.engine.statement(`SELECT r.id, r.fire_at, r.next_attempt_at, t.priority FROM reminders r
+      const rows = this.engine.statement(`SELECT r.fire_at, r.next_attempt_at, r.deferred, t.priority FROM reminders r
         JOIN tasks t ON t.id = r.task_id WHERE r.status = 'pending'`).iterate() as
-        Iterable<Pick<ReminderRow, "id" | "fire_at" | "next_attempt_at"> & Pick<Task, "priority">>;
+        Iterable<Pick<ReminderRow, "fire_at" | "next_attempt_at" | "deferred"> & Pick<Task, "priority">>;
       for (const row of rows) {
-        const gate = state[row.id]?.deferred ? blockedUntil(policy, row.priority) : 0;
+        const gate = row.deferred ? blockedUntil(policy, row.priority) : 0;
         next = Math.min(next, Math.max(gate, Date.parse(row.next_attempt_at ?? row.fire_at), Date.parse(row.fire_at)));
       }
     }
-    for (const event of this.supplemental(state, now.getTime())) next = Math.min(next, event.at);
+    for (const event of this.supplemental(now.getTime())) next = Math.min(next, event.at);
     return Math.min(next, this.quietTransitionAt);
   }
 
   private async deliverTaskReminders(nowMs: number): Promise<void> {
     const due = this.engine.dueReminders();
-    const state = this.deliveryState();
-    const before = JSON.stringify(state);
-    const events = this.supplemental(state, nowMs);
-    const groups = new Map<string, { stage: Stage; reminders: Reminder[] }>();
-    const append = (stage: Stage, reminder: Reminder, instant = "") => {
+    const deferred = due.length ? new Set(this.engine.statement(
+      "SELECT id FROM reminders WHERE status = 'pending' AND deferred = 1",
+    ).pluck().all() as string[]) : new Set<string>();
+    // Follow-ups that slipped past the grace window are never offered again; drop them so the
+    // partial index only holds live ones.
+    this.engine.statement(`UPDATE reminders SET follow_up_at = NULL, follow_up_round = 0, follow_up_version = NULL
+      WHERE follow_up_at < ?`).run(new Date(nowMs - this.missedGraceMs).toISOString());
+    const events = this.supplemental(nowMs);
+    const groups = new Map<string, { stage: Stage; items: Pending[] }>();
+    const append = (stage: Stage, item: Pending, instant = "") => {
       const key = `${stage}:${instant}`;
-      const group = groups.get(key) ?? { stage, reminders: [] };
-      group.reminders.push(reminder);
+      const group = groups.get(key) ?? { stage, items: [] };
+      group.items.push(item);
       groups.set(key, group);
     };
     for (const reminder of due) {
-      if (state[reminder.id]?.deferred) append("deferred", reminder);
-      else if (nowMs - Date.parse(reminder.fireAt) > this.missedGraceMs) append("missed", reminder);
-      else append("due", reminder, reminder.fireAt);
+      const item = { reminder, round: 0, version: null };
+      if (deferred.has(reminder.id)) append("deferred", item);
+      else if (nowMs - Date.parse(reminder.fireAt) > this.missedGraceMs) append("missed", item);
+      else append("due", item, reminder.fireAt);
     }
     for (const event of events) {
-      if (event.at <= nowMs) append(event.stage, event.reminder, String(event.at));
+      if (event.at <= nowMs) append(event.stage, event, String(event.at));
     }
     const ordered = [...groups.values()].sort((left, right) => Number(left.stage === "missed") - Number(right.stage === "missed"));
-    for (const group of ordered) await this.deliverGroup(group.reminders, group.stage, state);
-    const after = JSON.stringify(state);
-    if (after !== before) this.engine.setSetting(DELIVERY_KEY, after);
+    for (const group of ordered) await this.deliverGroup(group.items, group.stage);
   }
 
-  private async deliverGroup(reminders: Reminder[], stage: Stage, state: Deliveries): Promise<void> {
+  private async deliverGroup(items: Pending[], stage: Stage): Promise<void> {
     const now = this.engine.now();
     const policy = reminderPolicyState(this.home, now);
-    const tasks = this.engine.tasksById(reminders.map((reminder) => reminder.taskId));
+    const tasks = this.engine.tasksById(items.map(({ reminder }) => reminder.taskId));
     const primary = stage !== "preview" && stage !== "followUp";
     const late = stage === "missed" || stage === "deferred";
-    const ready: { reminder: Reminder; task: Task }[] = [];
-    for (const reminder of reminders) {
+    const ready: { reminder: Reminder; task: Task; round: number }[] = [];
+    for (const { reminder, round, version } of items) {
       const task = tasks.get(reminder.taskId);
-      const entry = state[reminder.id];
       if (!task || task.status !== "todo" || task.reminderAt !== reminder.fireAt) {
         if (primary) this.engine.markReminderFailed(reminder.id, "task state changed before delivery");
-        delete state[reminder.id];
+        this.setDelivery(reminder.id, null);
         continue;
       }
       if (stage === "preview" && (task.priority !== "medium" || Date.parse(reminder.fireAt) <= now.getTime())) continue;
-      if (stage === "followUp" && (task.priority !== "high" || entry?.followUp?.version !== task.version)) continue;
+      if (stage === "followUp" && (task.priority !== "high" || version !== task.version)) continue;
       if (blockedUntil(policy, task.priority)) {
-        if (primary) state[reminder.id] = { deferred: true };
-        else if (stage === "preview") state[reminder.id] = { previewed: true };
-        else delete state[reminder.id];
+        if (primary) this.setDelivery(reminder.id, { deferred: true });
+        else this.setDelivery(reminder.id, stage === "preview" ? { previewed: true } : null);
         continue;
       }
-      ready.push({ reminder, task });
+      ready.push({ reminder, task, round });
     }
     if (!ready.length) return;
     if (primary && !policy.privacy) this.engine.emitReminderCue(ready.map(({ reminder }) => reminder.id), late);
@@ -381,19 +391,17 @@ export class Scheduler {
       const message = (error as Error).message;
       for (const { reminder } of ready) {
         if (primary) this.engine.markReminderFailed(reminder.id, message, this.failureOptions(reminder));
-        else if (stage === "preview") state[reminder.id] = { previewed: true };
-        else delete state[reminder.id];
+        else this.setDelivery(reminder.id, stage === "preview" ? { previewed: true } : null);
       }
       this.log(`reminder ${stage} failed: ${message}`);
       return;
     }
-    for (const { task, reminder } of ready) {
+    for (const { task, reminder, round } of ready) {
       if (primary) this.engine.markReminderSubmitted(reminder.id, summary ? `summary:${channel}` : channel, late ? "missed" : "submitted");
-      const round = (state[reminder.id]?.followUp?.round ?? 0) + 1;
-      if (stage === "preview") state[reminder.id] = { previewed: true };
-      else if (!late && task.priority === "high" && round <= MAX_FOLLOW_UPS) {
-        state[reminder.id] = { followUp: { at: this.engine.now().getTime() + FOLLOW_UP_MS, round, version: task.version } };
-      } else delete state[reminder.id];
+      if (stage === "preview") this.setDelivery(reminder.id, { previewed: true });
+      else if (!late && task.priority === "high" && round + 1 <= MAX_FOLLOW_UPS) {
+        this.setDelivery(reminder.id, { followUp: { at: this.engine.now().getTime() + FOLLOW_UP_MS, round: round + 1, version: task.version } });
+      } else this.setDelivery(reminder.id, null);
     }
     this.log(`delivered ${ready.length} reminder(s) (${stage}) via ${channel}`);
   }

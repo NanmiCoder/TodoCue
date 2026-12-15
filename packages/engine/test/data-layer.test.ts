@@ -9,12 +9,12 @@ import { makeEngine } from "./helpers.js";
 const columns = (db: Database.Database, table: string) =>
   (db.pragma(`table_info(${table})`) as { name: string; type: string }[]).map(({ name, type }) => `${name}:${type}`);
 
-/** A database that stopped at schema 6, the last one that kept per-task metadata in `settings`. */
-function schema6(): Database.Database {
+/** A database that stopped at schema `last` (6 is the last one that kept per-task metadata in `settings`). */
+function schemaAt(last: number): Database.Database {
   const db = new Database(":memory:");
   db.pragma("foreign_keys = ON");
   db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
-  for (const migration of migrations.filter(({ version }) => version <= 6)) {
+  for (const migration of migrations.filter(({ version }) => version <= last)) {
     migration.up(db);
     db.prepare("INSERT INTO schema_migrations VALUES (?, ?, '2026-01-01')").run(migration.version, migration.name);
   }
@@ -23,7 +23,7 @@ function schema6(): Database.Database {
 
 describe("schema v7 task metadata", () => {
   it("moves checklist, focus and deferral keys into tables and drops orphaned or malformed ones", () => {
-    const db = schema6();
+    const db = schemaAt(6);
     const insertTask = db.prepare("INSERT INTO tasks (id, title, timezone, created_at, updated_at) VALUES (?, ?, 'UTC', '2026-01-01', '2026-01-01')");
     insertTask.run("t1", "kept");
     insertTask.run("t2", "only focus");
@@ -68,7 +68,92 @@ describe("schema v7 task metadata", () => {
       expect(columns(db, trash).map((column) => column.split(":")[0]), trash)
         .toEqual([...columns(db, live), ...extra].map((column) => column.split(":")[0]));
     }
-    expect(CURRENT_SCHEMA_VERSION).toBe(7);
+    expect(CURRENT_SCHEMA_VERSION).toBe(8);
+  });
+});
+
+describe("schema v8 reminder delivery", () => {
+  const delivery = (db: Database.Database, table = "reminders") => db.prepare(
+    `SELECT id, previewed, deferred, follow_up_at, follow_up_round, follow_up_version FROM ${table} ORDER BY id`,
+  ).all();
+
+  it("moves the reminder.delivery JSON onto the reminder rows and drops unknown or malformed entries", () => {
+    const db = schemaAt(7);
+    db.prepare("INSERT INTO tasks (id, title, timezone, created_at, updated_at) VALUES ('t1', 'kept', 'UTC', '2026-01-01', '2026-01-01')").run();
+    const insert = db.prepare(`INSERT INTO reminders (id, task_id, fire_at, status, created_at, updated_at)
+      VALUES (?, 't1', '2026-09-07T01:00:00.000Z', ?, '2026-01-01', '2026-01-01')`);
+    for (const [id, status] of [["r1", "pending"], ["r2", "submitted"], ["r3", "pending"], ["r4", "submitted"], ["r5", "pending"]]) insert.run(id, status);
+    const followUpAt = Date.parse("2026-09-07T01:05:00.000Z");
+    db.prepare("INSERT INTO settings (key, value) VALUES ('reminder.delivery', ?), ('language', 'en')").run(JSON.stringify({
+      r1: { previewed: true },
+      r2: { followUp: { at: followUpAt, round: 1, version: 3 } },
+      r3: { deferred: true },
+      r4: { followUp: { at: "soon", round: 1, version: 3 } },
+      r5: "not an entry",
+      gone: { deferred: true },
+    }));
+
+    migrations.find(({ version }) => version === 8)!.up(db);
+
+    const initial = { previewed: 0, deferred: 0, follow_up_at: null, follow_up_round: 0, follow_up_version: null };
+    expect(delivery(db)).toEqual([
+      { ...initial, id: "r1", previewed: 1 },
+      { ...initial, id: "r2", follow_up_at: "2026-09-07T01:05:00.000Z", follow_up_round: 1, follow_up_version: 3 },
+      { ...initial, id: "r3", deferred: 1 },
+      { ...initial, id: "r4" },
+      { ...initial, id: "r5" },
+    ]);
+    expect(db.prepare("SELECT key FROM settings").pluck().all()).toEqual(["language"]);
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'reminders'").pluck().all())
+      .toContain("reminders_follow_up_idx");
+    db.close();
+  });
+
+  it("drops a malformed reminder.delivery value instead of failing the upgrade", () => {
+    const db = schemaAt(7);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('reminder.delivery', '{not json')").run();
+    migrations.find(({ version }) => version === 8)!.up(db);
+    expect(db.prepare("SELECT count(*) FROM settings").pluck().get()).toBe(0);
+    db.close();
+  });
+
+  it("keeps the scheduler's state on the reminder rows, never in settings, and resets it when a reminder ends or returns", async () => {
+    const { engine, scheduler, clock, notifier, db } = makeEngine();
+    const medium = engine.createTask({ title: "medium", priority: "medium", reminderAt: "2026-09-07T01:15:00Z" }).task;
+    const urgent = engine.createTask({ title: "urgent", priority: "high", reminderAt: "2026-09-07T01:00:00Z" }).task;
+    const row = (taskId: string, table = "reminders") => db.prepare(
+      `SELECT previewed, deferred, follow_up_at, follow_up_round, follow_up_version FROM ${table} WHERE task_id = ?`,
+    ).get(taskId);
+
+    await scheduler.tick();
+    expect(row(urgent.id)).toEqual({ previewed: 0, deferred: 0, follow_up_at: "2026-09-07T01:05:00.000Z", follow_up_round: 1,
+      follow_up_version: urgent.version });
+    clock.advance(5 * 60_000);
+    await scheduler.tick();
+    expect(notifier.delivered.map(({ title }) => title).sort()).toEqual(["medium", "urgent", "urgent"]);
+    expect(row(medium.id)).toMatchObject({ previewed: 1 });
+    expect(row(urgent.id)).toMatchObject({ follow_up_at: "2026-09-07T01:10:00.000Z", follow_up_round: 2 });
+    expect(db.prepare("SELECT count(*) FROM settings WHERE key = 'reminder.delivery'").pluck().get()).toBe(0);
+
+    // A follow-up armed for an older task version is cleared once it is past the grace window.
+    engine.updateTask(urgent.id, { notes: "edited" });
+    clock.advance(8 * 60_000);
+    await scheduler.tick();
+    expect(notifier.delivered).toHaveLength(3);
+    expect(row(urgent.id)).toMatchObject({ follow_up_at: null, follow_up_round: 0, follow_up_version: null });
+
+    // Trash keeps the columns in step, but a restored task starts with fresh delivery state.
+    engine.deleteTask(medium.id);
+    expect(row(medium.id, "trash_reminders")).toMatchObject({ previewed: 1 });
+    engine.restoreTask(medium.id, engine.listTrash()[0]!.version);
+    expect(row(medium.id)).toMatchObject({ previewed: 0 });
+
+    // A terminal failure ends the delivery state too.
+    const pending = engine.listReminders({ taskId: medium.id, status: "pending" })[0]!;
+    db.prepare("UPDATE reminders SET deferred = 1 WHERE id = ?").run(pending.id);
+    expect(engine.reminderDiagnostics(0).overduePending).toBe(0);
+    engine.markReminderFailed(pending.id, "boom");
+    expect(row(medium.id)).toMatchObject({ deferred: 0 });
   });
 });
 

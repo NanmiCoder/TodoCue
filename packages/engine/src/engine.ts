@@ -37,6 +37,7 @@ import { newReminderId, newSeriesId, newTaskId } from "./ids.js";
 import { installPlannerDeferrals } from "./planner.js";
 import {
   reminderFromRow,
+  RESET_REMINDER_DELIVERY,
   seriesFromRow,
   seriesToRow,
   taskFromRow,
@@ -543,6 +544,7 @@ export class TaskEngine {
       this.insertTask(task);
       this.statement("INSERT INTO attachments SELECT * FROM trash_attachments WHERE task_id = ? ORDER BY rowid").run(id);
       this.statement("INSERT INTO reminders SELECT * FROM trash_reminders WHERE task_id = ?").run(id);
+      this.statement(`UPDATE reminders SET ${RESET_REMINDER_DELIVERY} WHERE task_id = ?`).run(id);
       this.statement("INSERT INTO task_workflows SELECT task_id, version + 1, context, NULL FROM trash_workflows WHERE task_id = ?").run(id);
       for (const table of TASK_METADATA) this.statement(`INSERT INTO ${table} SELECT * FROM trash_${table} WHERE task_id = ?`).run(id);
       this.removeFromTrash(id);
@@ -1285,8 +1287,9 @@ export class TaskEngine {
     const exhausted = opts.maxAttempts !== undefined && attempts >= opts.maxAttempts;
     const expired = opts.giveUpAt !== undefined && nowIso >= opts.giveUpAt;
     if (exhausted || expired || opts.retryInMs === undefined) {
-      this.statement("UPDATE reminders SET status = 'failed', attempts = ?, last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?")
-        .run(attempts, error, nowIso, id);
+      // A terminal failure also ends the scheduler's delivery state: a later re-queue starts fresh.
+      this.statement(`UPDATE reminders SET status = 'failed', attempts = ?, last_error = ?, next_attempt_at = NULL, updated_at = ?,
+        ${RESET_REMINDER_DELIVERY} WHERE id = ?`).run(attempts, error, nowIso, id);
     } else {
       const next = toUtcIso(new Date(this.now().getTime() + opts.retryInMs));
       this.statement("UPDATE reminders SET attempts = ?, last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?")
@@ -1324,9 +1327,8 @@ export class TaskEngine {
     const recentSince = toUtcIso(new Date(this.now().getTime() - recentWindowMs));
     const recentFailed = this.statement("SELECT COUNT(*) AS n FROM reminders WHERE status = 'failed' AND fire_at >= ?").get(recentSince) as { n: number };
     const cutoff = toUtcIso(new Date(this.now().getTime() - overdueAfterMs));
-    const overdue = this.statement(`SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending' AND fire_at <= ?
-      AND id NOT IN (SELECT key FROM json_each((SELECT value FROM settings WHERE key = 'reminder.delivery'))
-      WHERE json_extract(value, '$.deferred') = 1)`).get(cutoff) as { n: number };
+    const overdue = this.statement("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending' AND fire_at <= ? AND deferred = 0")
+      .get(cutoff) as { n: number };
     const retrying = this.statement("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending' AND last_error IS NOT NULL").get() as { n: number };
     const last = this.statement("SELECT last_error, updated_at FROM reminders WHERE last_error IS NOT NULL AND status IN ('pending', 'failed') ORDER BY updated_at DESC LIMIT 1")
       .get() as { last_error: string; updated_at: string } | undefined;

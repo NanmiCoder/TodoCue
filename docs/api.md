@@ -123,6 +123,7 @@ Tasks stay in Trash for 7 days. The runtime purges older ones permanently at sta
 ### 提醒投递语义
 
 `medium` 任务符合时间条件时提前 10 分钟预告，`high` 任务提交后仍未处理时每 5 分钟最多追加两次提醒。其他优先级不追加。相同时刻到期的任务可合并。勿扰时段暂缓任务投递，恢复时汇总；专注期间紧急任务可通过，手动或工作日勿扰仍优先。隐私模式隐藏系统通知正文中的任务信息，并抑制会显示标题的提醒卡片；它不限制已认证客户端读取自己的任务数据。
+预告、勿扰暂缓与紧急追加的进度存放在提醒行上（schema v8 起，`reminders` / `trash_reminders` 的 `previewed`、`deferred`、`follow_up_at`、`follow_up_round`、`follow_up_version` 列），重启后不会重复预告或多发追加；这些列不出现在 `Reminder` 响应里，从回收站恢复任务或从备份恢复时会重置为初始值。`overduePending` 不统计勿扰期间暂缓的提醒。
 
 `status: "submitted"` 只表示通知已**提交给系统**，不保证用户看到（专注模式、通知样式为「无」等无法被检测到）。
 投递失败时提醒保持 `pending` 并按退避重试：30 秒、2 分钟、5 分钟、之后每 15 分钟一次，直到提醒时间后满 24 小时
@@ -334,7 +335,7 @@ Finished instance records are retained for 30 days; the current waiting/diagnost
 
 ## Cross-platform desktop preview
 
-Existing `/v1` paths and CLI JSON shapes remain available, but task deletion now moves to Trash. SQLite migrates to schema v5 (v7 since the per-task checklist, focus-time and deferral data moved from `settings` keys into `task_checklists` / `task_stats` tables with `trash_` twins); never point an older runtime at a migrated database. The Rust host reads the local connection file, restricts requests to its authenticated loopback API, and forwards parsed SSE events; the WebView receives task data but never the token. The portable client adds board, move/reset/undo and periodic claim/receipt/preview methods for existing endpoints.
+Existing `/v1` paths and CLI JSON shapes remain available, but task deletion now moves to Trash. SQLite migrates to schema v5 (v7 since the per-task checklist, focus-time and deferral data moved from `settings` keys into `task_checklists` / `task_stats` tables with `trash_` twins; v8 since the scheduler's per-reminder preview / quiet-hours deferral / follow-up state moved from the `reminder.delivery` settings JSON into delivery columns on `reminders` and `trash_reminders`); never point an older runtime at a migrated database. The Rust host reads the local connection file, restricts requests to its authenticated loopback API, and forwards parsed SSE events; the WebView receives task data but never the token. The portable client adds board, move/reset/undo and periodic claim/receipt/preview methods for existing endpoints.
 
 On Windows, notification authorization reports the current system setting. Disabled notifications require the user to enable TodoCue in Settings; `request-authorization` does not pretend to present a macOS permission prompt. Notifications use `todocue://task/<id>?home=<registered-id>` and `todocue://periodic/<id>?home=<registered-id>`. The opaque directory identifier resolves through current-user installation records, never carries a token or a raw path, and must belong to the receiving installation. Unknown identifiers are rejected instead of opening the default data directory. Cold-launch targets wait for the renderer and local runtime before being consumed; warm launches are scoped to the same data directory. Legacy targets without the query continue to open the current installation's remembered directory. The standalone background service and notifier do not depend on the UI process.
 

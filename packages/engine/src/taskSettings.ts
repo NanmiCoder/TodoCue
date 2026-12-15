@@ -1,6 +1,7 @@
 import { TodoCueError } from "@todocue/shared";
 import { parseChecklistRow } from "./checklists.js";
 import type { SqliteDatabase } from "./db.js";
+import { RESET_REMINDER_DELIVERY } from "./rows.js";
 
 /** Schema version that moved per-task metadata out of `settings` into `task_checklists` / `task_stats`. */
 export const TASK_METADATA_SCHEMA = 7;
@@ -69,10 +70,12 @@ function convertLegacyKeys(source: SqliteDatabase, db: SqliteDatabase): void {
 /**
  * Brings per-task metadata in line with a restored backup. Tables of a schema 7+ backup were already
  * copied with the other tables and are only validated here; older backups are converted from `settings`.
- * Transient runtime state never comes back from a backup.
+ * Transient runtime state, including the reminder delivery columns, never comes back from a backup.
  */
 export function restoreTaskSettings(source: SqliteDatabase, db: SqliteDatabase, schema: number): void {
   if (schema >= TASK_METADATA_SCHEMA) validateTables(db);
   else convertLegacyKeys(source, db);
-  db.exec("DELETE FROM settings WHERE key IN ('focus.session', 'inbox.lastBatch', 'reminder.delivery')");
+  db.exec("DELETE FROM settings WHERE key IN ('focus.session', 'inbox.lastBatch')");
+  // The scheduler's delivery state (previews, quiet-hours deferrals, follow-ups) starts over.
+  for (const table of ["reminders", "trash_reminders"]) db.exec(`UPDATE ${table} SET ${RESET_REMINDER_DELIVERY}`);
 }

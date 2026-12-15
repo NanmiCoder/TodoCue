@@ -161,6 +161,38 @@ it("converts the settings-key metadata of a pre-v7 backup into the task tables",
   expect(trashed.id).toBe(gone.id);
 });
 
+it("never brings reminder delivery state back from a backup, from v8 or from an older schema", async () => {
+  const { store, engine, backups } = fixture();
+  const { task } = engine.createTask({ title: "Soon", priority: "high", reminderAt: later });
+  const gone = engine.createTask({ title: "Gone", reminderAt: later }).task;
+  engine.deleteTask(gone.id);
+  const state = "previewed = 1, deferred = 1, follow_up_at = '2026-09-07T03:05:00.000Z', follow_up_round = 1, follow_up_version = 1";
+  for (const table of ["reminders", "trash_reminders"]) engine.db.exec(`UPDATE ${table} SET ${state}`);
+  const current = await store.backup();
+  const older = await store.backup();
+  // Rewrite the second copy into the schema-7 shape: no delivery columns.
+  const copy = new Database(path.join(backups, older.id));
+  try {
+    copy.exec("DROP INDEX reminders_follow_up_idx; DELETE FROM schema_migrations WHERE version >= 8");
+    for (const table of ["reminders", "trash_reminders"]) {
+      for (const column of ["previewed", "deferred", "follow_up_at", "follow_up_round", "follow_up_version"]) {
+        copy.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+      }
+    }
+  } finally {
+    copy.close();
+  }
+  const delivery = () => engine.db.prepare(`SELECT previewed, deferred, follow_up_at, follow_up_round, follow_up_version FROM reminders
+    UNION ALL SELECT previewed, deferred, follow_up_at, follow_up_round, follow_up_version FROM trash_reminders`).all();
+  const initial = { previewed: 0, deferred: 0, follow_up_at: null, follow_up_round: 0, follow_up_version: null };
+  for (const saved of [current, older]) {
+    await store.restore(saved.id, store.status().revision);
+    expect(delivery(), saved.id).toEqual([initial, initial]);
+    expect(engine.listReminders({ taskId: task.id })).toMatchObject([{ status: "pending", fireAt: later }]);
+    for (const table of ["reminders", "trash_reminders"]) engine.db.exec(`UPDATE ${table} SET ${state}`);
+  }
+});
+
 it("refuses stale confirmations, overlapping jobs, scheduler activity and changes during safety backup", async () => {
   let busy = false;
   const { store, engine, database } = fixture(() => busy);

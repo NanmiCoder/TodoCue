@@ -8,7 +8,10 @@ import { CURRENT_SCHEMA_VERSION, type SqliteDatabase } from "./db.js";
 import type { TaskEngine } from "./engine.js";
 import { nextPeriodicAt } from "./periodic.js";
 import { restoreTaskSettings } from "./taskSettings.js";
-import { reminderFromRow, seriesFromRow, taskFromRow, type ReminderRow, type SeriesRow, type TaskRow } from "./rows.js";
+import {
+  REMINDER_DELIVERY_DEFAULTS, REMINDER_DELIVERY_SCHEMA, reminderFromRow, seriesFromRow, taskFromRow, type ReminderRow, type SeriesRow,
+  type TaskRow,
+} from "./rows.js";
 import { assertDate, assertTimezone, localDateOf } from "./time.js";
 
 const tables = {
@@ -38,7 +41,12 @@ function checkSource(source: SqliteDatabase) {
 
 function copyRows(source: SqliteDatabase, db: SqliteDatabase, table: string, version: number): void {
   const columns = (db.pragma(`table_info(${table})`) as { name: string }[]).map(({ name }) => name);
-  const select = columns.map((column) => column === "wait_data" || (column === "cue_emitted_at" && version < 2) ? "NULL" : column);
+  const select = columns.map((column) => {
+    if (column === "wait_data" || (column === "cue_emitted_at" && version < 2)) return "NULL";
+    // Reminder delivery columns arrived in v8; older backups get their initial values.
+    if (version < REMINDER_DELIVERY_SCHEMA && Object.hasOwn(REMINDER_DELIVERY_DEFAULTS, column)) return REMINDER_DELIVERY_DEFAULTS[column]!;
+    return column;
+  });
   const rows = source.prepare(`SELECT ${select.join(",")} FROM ${table} ORDER BY rowid`).raw().iterate() as Iterable<unknown[]>;
   const insert = db.prepare(`INSERT INTO ${table} VALUES (${columns.map(() => "?").join(",")})`);
   for (const row of rows) insert.run(...row);
