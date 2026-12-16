@@ -64,7 +64,7 @@ describe("authenticated attachment API", () => {
       await client.addAttachments(task.id, { files: [file] });
       await rt.scheduler.tick();
       await expect.poll(() => events.some((e) => e.type === "reminder.fired" && e.related?.taskId === task.id)).toBe(true);
-      expect(events.some((e) => e.type === "task.updated" && e.id === task.id)).toBe(true);
+      await expect.poll(() => events.some((e) => e.type === "task.updated" && e.id === task.id)).toBe(true);
       expect(events.filter((e) => e.type === "reminder.fired" && e.related?.taskId === task.id)).toHaveLength(1);
     } finally { controller.abort(); await stream; }
   });

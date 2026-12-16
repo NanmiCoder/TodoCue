@@ -1,0 +1,105 @@
+.smart-capture {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 12px 4px;
+}
+.smart-capture fieldset {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.smart-capture .capture-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px;
+}
+.smart-capture .capture-source,
+.smart-capture .capture-fields label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.smart-capture :is(textarea, select, input:not([type=checkbox])) {
+  width: 100%;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  padding: 6px;
+  font-size: var(--fs-sm);
+  min-height: 30px;
+}
+.smart-capture .capture-source textarea {
+  padding: 10px;
+  line-height: 1.6;
+  font-size: var(--fs-md);
+  min-height: 72px;
+}
+.smart-capture .capture-info,
+.smart-capture .capture-heading,
+.smart-capture .capture-summary,
+.smart-capture .form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.smart-capture .capture-info span,
+.smart-capture .capture-heading span,
+.smart-capture .capture-fields label,
+.smart-capture .capture-summary,
+.smart-capture .form-footer .muted,
+.smart-capture p {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.smart-capture .capture-preview {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+.smart-capture .capture-heading input:not([type=checkbox]) {
+  padding-inline: 2px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  background: transparent;
+}
+.smart-capture .capture-summary {
+  width: 100%;
+  text-align: left;
+  padding: 4px 0;
+}
+.smart-capture .capture-summary small {
+  display: block;
+  font-size: inherit;
+}
+.smart-capture .capture-summary svg {
+  flex-shrink: 0;
+  color: var(--orange);
+}
+.smart-capture .capture-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.smart-capture .capture-fields .capture-reminder {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  min-height: 30px;
+  color: var(--text);
+  accent-color: var(--orange);
+}
+.smart-capture .capture-notes {
+  grid-column: 1 / -1;
+}
+.smart-capture [role=alert] {
+  margin-top: 8px;
+  color: color-mix(in srgb, var(--orange) 65%, var(--text));
+}

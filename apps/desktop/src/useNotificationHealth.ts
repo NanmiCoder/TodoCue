@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DoctorReport, RuntimeEvent } from "@todocue/shared";
 import { client, native, platform } from "./bridge.js";
 import { describeError } from "./errors.js";
-import { openSettingsFailureLabel, requestResultLabel } from "./notification.js";
+import { notificationStatus, openSettingsFailureLabel, requestResultLabel, testResultLabel } from "./notification.js";
 import {
   autoRequestRecorded, isReminderEvent, notificationBanner, recordAutoRequest, retryResultLabel, shouldAutoRequest,
   type BannerActionType,
@@ -32,6 +32,7 @@ export function useNotificationHealth({ online, language, notify }: {
   const [acknowledgedFailed, setAcknowledgedFailed] = useState(0);
   const alive = useRef(true);
   const generation = useRef(0);
+  const inFlight = useRef<Promise<DoctorReport | null> | null>(null);
   const busyRef = useRef(false);
   const sessionRequested = useRef(false);
   const languageRef = useRef(language);
@@ -43,21 +44,23 @@ export function useNotificationHealth({ online, language, notify }: {
   const failedRef = useRef(0);
   failedRef.current = doctor?.reminders?.failed ?? 0;
 
-  const refresh = useCallback(async (): Promise<DoctorReport | null> => {
-    if (!onlineRef.current) return null;
+  const refresh = useCallback(async (force = false): Promise<DoctorReport | null> => {
+    if (!onlineRef.current || (platform === "windows" && document.hidden)) return null;
+    if (platform === "windows" && !force && inFlight.current) return inFlight.current;
     const request = ++generation.current;
+    const report = client.doctor().catch(() => null);
+    inFlight.current = report;
     try {
-      const next = await client.doctor();
-      if (alive.current && request === generation.current) setDoctor(next);
+      const next = await report;
+      if (next && alive.current && request === generation.current) setDoctor(next);
       return next;
-    } catch {
-      // The strip is a hint; when the report cannot be read the last one stays and Settings reports it.
-      return null;
+    } finally {
+      if (inFlight.current === report) inFlight.current = null;
     }
   }, []);
 
   const askOnce = useCallback(async (report: DoctorReport) => {
-    if (!native || !onlineRef.current) return;
+    if (platform === "windows" || !native || !onlineRef.current) return;
     const home = report.home;
     if (!shouldAutoRequest(report, { alreadyRequested: autoRequestRecorded(home), sessionRequested: sessionRequested.current })) return;
     // Mark first: if the request throws or the app quits mid-prompt, it must not prompt again.
@@ -74,33 +77,44 @@ export function useNotificationHealth({ online, language, notify }: {
 
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; generation.current++; };
+    return () => { alive.current = false; generation.current++; inFlight.current = null; };
   }, []);
 
   useEffect(() => {
-    if (!online) return;
+    if (!online) {
+      generation.current++;
+      inFlight.current = null;
+      return;
+    }
     void refresh().then(report => { if (report && alive.current) void askOnce(report); });
   }, [online, refresh, askOnce]);
 
   useEffect(() => {
+    if (!online) return;
     const update = () => { if (document.visibilityState !== "hidden") void refresh(); };
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const restartPolling = () => {
+      clearInterval(timer);
+      if (!document.hidden) timer = setInterval(update, POLL_MS);
+    };
+    const onVisibility = () => { restartPolling(); update(); };
     window.addEventListener("focus", update);
-    document.addEventListener("visibilitychange", update);
-    const timer = setInterval(update, POLL_MS);
+    document.addEventListener("visibilitychange", onVisibility);
+    restartPolling();
     return () => {
       window.removeEventListener("focus", update);
-      document.removeEventListener("visibilitychange", update);
+      document.removeEventListener("visibilitychange", onVisibility);
       clearInterval(timer);
     };
-  }, [refresh]);
+  }, [online, refresh]);
 
   const eventTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(eventTimer.current), []);
   const onEvent = useCallback((event: RuntimeEvent) => {
-    if (!isReminderEvent(event) || eventTimer.current) return;
+    if (!isReminderEvent(event) || eventTimer.current || (platform === "windows" && document.hidden)) return;
     eventTimer.current = setTimeout(() => {
       eventTimer.current = undefined;
-      void refresh();
+      void refresh(true);
     }, EVENT_DEBOUNCE_MS);
   }, [refresh]);
 
@@ -109,13 +123,24 @@ export function useNotificationHealth({ online, language, notify }: {
     [online, doctor, language, acknowledgedFailed],
   );
 
-  const run = useCallback(async (type: BannerActionType) => {
+  const run = useCallback(async (type: BannerActionType | "test") => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     const lang = languageRef.current;
     try {
-      if (type === "request") {
+      if (type === "test") {
+        const report = await refresh(true);
+        if (report) {
+          const status = notificationStatus(report.notifier, platform, lang);
+          if (!status.actions.test) {
+            notifyRef.current({ message: status.reason, kind: "error" });
+            return;
+          }
+        }
+        const result = await client.testNotification();
+        notifyRef.current({ message: testResultLabel(result, lang, platform), kind: result.ok ? "info" : "error" });
+      } else if (type === "request") {
         const result = await client.requestNotificationAuthorization();
         const denied = result.authorization === "denied" || result.needsSystemSettings;
         notifyRef.current({ message: requestResultLabel(result, platform, lang), kind: denied ? "error" : "info" });
@@ -134,7 +159,7 @@ export function useNotificationHealth({ online, language, notify }: {
     } finally {
       busyRef.current = false;
       if (alive.current) setBusy(false);
-      void refresh();
+      if (type !== "openSettings" || platform !== "windows") void refresh(true);
     }
   }, [refresh]);
 

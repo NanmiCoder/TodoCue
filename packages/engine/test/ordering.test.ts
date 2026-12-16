@@ -179,9 +179,12 @@ describe("persistent list ordering", () => {
     const rows = tables.map(table => legacy.prepare(`SELECT * FROM ${table}`).all());
     legacy.close();
     const opened = openDatabase({ path: file }); handles.push(opened.db);
-    expect(opened.appliedMigrations).toEqual([3, 4]);
+    expect(opened.appliedMigrations).toEqual(migrations.slice(2).map(({ version }) => version));
     expect(opened.backupPath).toBeTruthy();
-    tables.forEach((table, i) => expect(opened.db.prepare(`SELECT * FROM ${table}`).all()).toEqual(rows[i]));
+    // v8 appends the reminder delivery columns at their initial values; every existing value is unchanged.
+    const delivery = { previewed: 0, deferred: 0, follow_up_at: null, follow_up_round: 0, follow_up_version: null };
+    const migrated = rows.map((list, i) => tables[i] === "reminders" ? list.map((row) => ({ ...(row as object), ...delivery })) : list);
+    tables.forEach((table, i) => expect(opened.db.prepare(`SELECT * FROM ${table}`).all()).toEqual(migrated[i]));
     const backup = new Database(opened.backupPath!, { readonly: true }); handles.push(backup);
     tables.forEach((table, i) => expect(backup.prepare(`SELECT * FROM ${table}`).all()).toEqual(rows[i]));
     const clock = new FakeClock("2026-09-07T01:00:00Z");

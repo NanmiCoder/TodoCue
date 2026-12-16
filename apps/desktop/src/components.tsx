@@ -6,7 +6,7 @@ import { motionTokens } from "./tokens.js";
 import { checkPress, pulse as pulseRing } from "./motionKit.js";
 import { Icon } from "./icons.js";
 import { clockTime, dateOf } from "./dates.js";
-import { TaskMetadata } from "./metadata.js";
+import { priorityLabel, TaskMetadata } from "./metadata.js";
 import { menuTriggers, type MenuAnchor } from "./ContextMenu.js";
 
 export function Mark() {
@@ -162,6 +162,8 @@ export function TaskRow({
   onDrag,
   dragging = false,
   showProject = true,
+  compactToday = false,
+  markPriority = true,
   today,
   trailingActions,
   onMenu,
@@ -173,6 +175,8 @@ export function TaskRow({
   trailingActions?: ReactNode;
   dragging?: boolean;
   showProject?: boolean;
+  compactToday?: boolean;
+  markPriority?: boolean;
   today?: string;
   group?: string;
   onDrag?: (
@@ -208,10 +212,13 @@ export function TaskRow({
     task.scheduledAt && dateOf(task.scheduledAt, task.timezone) === today
       ? clockTime(task.scheduledAt, task.timezone, document.documentElement.lang)
       : null;
+  // Today's time that has gone by (the task is still open): the time steps back, the row stays.
+  const passed = !!time && task.status === "todo" && Date.parse(task.scheduledAt!) < Date.now();
   return (
     <motion.div
       ref={ref}
       data-task-id={task.id}
+      data-priority={task.priority}
       data-group={group}
       {...(onMenu ? menuTriggers((anchor) => onMenu(task, anchor)) : {})}
       layout={!reduced}
@@ -315,12 +322,15 @@ export function TaskRow({
         </svg>
       </motion.button>
       <button className="task-text" onClick={() => onOpen(task)}>
-        <span className="task-title">{task.title}</span>
+        {task.priority !== "none" && <span className="sr-only">{priorityLabel(task.priority, document.documentElement.lang)} </span>}
+        <span className="task-title" title={task.title}>{task.title}</span>
         <TaskMetadata
           task={task}
           language={document.documentElement.lang}
           today={today}
           showProject={showProject}
+          compactToday={compactToday}
+          markPriority={markPriority}
           omitTodayTime
         />
       </button>
@@ -329,7 +339,7 @@ export function TaskRow({
           <span className="task-time">{time}</span>
           <div className="task-row-actions">{trailingActions}</div>
         </div>
-      ) : time && <span className="task-time">{time}</span>}
+      ) : time && <span className={`task-time ${passed ? "passed" : ""}`}>{time}</span>}
     </motion.div>
   );
 }

@@ -16,10 +16,10 @@ Only one client may use a data directory at a time (the desktop app asks the use
 ## Commands
 
 ```bash
-npm ci                       # Node 24+ required (CI pins 26.7.0)
+npm ci                       # Node 24+ required (CI pins 26.7.0); on Windows also needs MSVC C++ build tools (better-sqlite3 compiles on install)
 npm run build                # tsc -b across the 5 workspace packages (shared, engine, server, client, cli)
 npm test                     # vitest: packages/*/test + apps/desktop/test — runs against src via aliases, no build needed
-npm run typecheck
+npm run typecheck            # tsc --noEmit over packages/*/src + tests, then apps/desktop
 npm run dev:serve            # tsx packages/cli/src/index.ts serve
 
 npx vitest run packages/engine/test/engine.test.ts        # one file
@@ -40,7 +40,7 @@ swift test --package-path apps/macos                      # TodoCueKit + TodoCue
 swift test --package-path apps/macos --filter ReschedulingTests
 scripts/build-macos.sh [--debug]   # ad-hoc signed SwiftUI TodoCue.app + TodoCueNotifier.app → apps/macos/build/
 
-npm run check          # build + test + test:release + test:smoke + release:check — the gate CI runs
+npm run check          # build + typecheck + test + test:release + test:smoke + release:check — the gate CI runs
 npm run check:macos    # check + swift test
 ```
 
@@ -71,7 +71,7 @@ notifier helper ◄────────────────────�
 | Package | Role |
 |---|---|
 | `packages/shared` | The contract: Zod 4 schemas (`schemas.ts`), error codes (`errors.ts`), `RUNTIME_VERSION`, `DEFAULT_PORT`, `API_PREFIX`. Every interface reuses these types — **change entities here first**. |
-| `packages/engine` | `TaskEngine` (all task/series/reminder rules, ordering, idempotency store), `db.ts` (migrations + `VACUUM INTO` backup), `scheduler.ts` (5s tick), `notifier.ts` (helper bridge, osascript fallback). `Clock` is injected so tests control time. |
+| `packages/engine` | `TaskEngine` (all task/series/reminder rules, ordering, idempotency store, Trash and its 7-day purge), `db.ts` (migrations + `VACUUM INTO` backup + `statementCache`), `scheduler.ts` (5s tick, daily `maintain()`), `notifier.ts` (helper bridge, osascript fallback), and the feature stores the server routes call: `ChecklistStore`, `PlannerStore`, `WorkflowStore`, `ToastActionStore`, inbox, focus, protection. `WallClockTimer` is the sleep-safe timer for long waits. `Clock` is injected so tests control time. |
 | `packages/server` | `app.ts` (routes, token auth, `Idempotency-Key`, SSE `/v1/events` with `Last-Event-ID` replay), `runtime.ts` (single-instance check, writes `connection.json`), `client.ts` (typed client for CLI + MCP, `fromHome()`), `config.ts` (all `~/.todocue` paths and permissions). |
 | `packages/client` | Portable typed `TodoCueClient` that takes an injected `transport`; used by the desktop frontend (no Node/fs dependency). |
 | `packages/cli` | commander CLI: task commands, `serve`, `service *`, `install`, `bootstrap`, `doctor`, `export`, `mcp`. `bootstrap.ts` + `launchagent.ts` (macOS) and `windows-service.ts` + `windows-integration.ts` (Windows scheduled task, CLI/PATH, uninstall) install the background runtime and `todocue` wrapper on first app launch. |
@@ -98,6 +98,9 @@ helper's exact JSON contract, and Swift decoding tests are written against these
 - **Security posture**: listen on 127.0.0.1 only; `~/.todocue` is 0700, `token`/`connection.json` 0600.
 - Schema changes are append-only migrations in `db.ts`; the existing `migrations` array is history, not
   something to rewrite.
+- Tables and persistent triggers are created only by migrations, never by route modules at startup. Per-task data
+  lives in tables keyed by `task_id` with a `trash_` twin (`TASK_METADATA` in `engine.ts`), not in `settings` keys;
+  backup restore (`restore.ts`, `taskSettings.ts`) must handle both new tables and older backups.
 
 ### Desktop client (`apps/desktop`)
 
@@ -110,11 +113,16 @@ helper's exact JSON contract, and Swift decoding tests are written against these
   (`runtime_subscribe`) as Tauri events. In a plain browser (`desktop:dev`) the same calls go to a Vite proxy
   at `/__runtime/v1`, which is what makes the UI testable without Tauri. `native` (from `bridge.ts`) tells
   the two apart.
-- **`bridge.ts` ↔ `src-tauri/src/lib.rs` is a hand-kept contract**: command names, argument names (Rust
-  `snake_case` args arrive as camelCase in JS) and event names (`panel:revealed`, `notch:collapse`,
-  `notch:pointer`, `route:reveal`, …). Change both sides together; a missing command is tolerated by some
-  front-end fallbacks, which can hide a rename.
-- **Rust host** (`src-tauri/src`): `lib.rs` (commands, tray, windows, pointer polling), `platform.rs` (macOS
+- **`bridge.ts` ↔ the Rust host is a hand-kept contract**: command names (registered in one list in
+  `src-tauri/src/commands.rs`), argument names (Rust `snake_case` args arrive as camelCase in JS) and event names
+  (`panel:revealed`, `notch:collapse`, `notch:pointer`, `route:reveal`, …). Change both sides together; a missing
+  command is tolerated by some front-end fallbacks, which can hide a rename. `test/tauri-commands.test.ts` checks
+  that the invoked and registered names are the same set.
+- **Rust host** (`src-tauri/src`): `lib.rs` (shared `Desktop` state and `run()`: plugins, setup, window
+  events), `commands.rs` (command registration and the window-less commands), `panel.rs` (panel window: fit,
+  show/hide/fades, resize), `notch.rs` (notch state, `notch_present`, placement and the host pointer loop),
+  `tray.rs`, `routing.rs` (`todocue://` targets and reveal), `settings.rs`, `data_home.rs`, `away_watch.rs`,
+  `platform.rs` (macOS
   glass/Spaces/click monitors, Windows virtual-desktop/activation), `notch_geometry.rs` / `panel_geometry.rs` /
   `panel_fade.rs` (pure logic kept testable), `export.rs`, `host_tray.rs`, `macos_home.rs` / `windows_home.rs` (data-directory
   selection and per-directory routing), `apple_sync.rs` (starts and restarts the macOS `TodoCueAppleSync` helper, relays
@@ -124,8 +132,8 @@ helper's exact JSON contract, and Swift decoding tests are written against these
 - **Platform differences go through `src/platform.ts`** (`platform`, `isPrimaryModifier`, `isSubmitChord`,
   `formatShortcut`). macOS shortcuts accept **⌘ only** (Ctrl+N/F/Z mean other things in text fields); Windows
   accepts Ctrl only. Do not sniff the user agent elsewhere.
-- **State in key handlers must not be closure-captured.** `Panel.tsx` registers its keyboard handler once and
-  reads current state through refs (`shortcuts.ts`); a handler capturing `saving`/`toast` once made ⌘Z silently
+- **State in key handlers must not be closure-captured.** The panel registers its keyboard handler once
+  (`PanelShortcuts.ts`) and reads current state through refs (`shortcuts.ts`); a handler capturing `saving`/`toast` once made ⌘Z silently
   fail. Menu commands likewise re-resolve the task (`taskLookup.ts`) so a menu left open still writes the current
   `version`.
 - **Feedback and undo go through one toast slot** (`toast.ts` / `useToasts.ts`: errors auto-dismiss, undo covers
@@ -134,8 +142,9 @@ helper's exact JSON contract, and Swift decoding tests are written against these
 - Motion values come from `tokens.ts` and `motionKit.tsx` (SwiftUI `spring(response, dampingFraction)` converted
   to stiffness/damping); every animation must also honour `useReducedMotion`. The design language is "Dial":
   `docs/design/dial.md`.
-- UI copy is Chinese/English inline pairs (`language === "en" ? … : …`) plus shared keys in `i18n.ts`; user task
-  content is never translated.
+- UI copy: the panel and notch (`Panel*.tsx`, `Notch*.tsx`) take every string from `i18n.ts` (`translate` for
+  plain keys, `phrases` for templates), and `test/i18n.test.ts` pins each key's wording in both languages; other
+  modules still carry inline `language === "en" ? … : …` pairs. User task content is never translated.
 
 ### Legacy SwiftUI client
 

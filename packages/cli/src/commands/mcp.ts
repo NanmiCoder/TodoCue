@@ -36,9 +36,11 @@ async function run<T>(fn: () => Promise<T>) {
   }
 }
 
-export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
+export function buildMcpServer(getClient: (origin?: string) => TodoCueClient): McpServer {
   const server = new McpServer({ name: "todocue", version: RUNTIME_VERSION });
-  const c = getClient;
+  // Writes carry the connected client's name (e.g. "mcp:claude-code"), learned at initialize.
+  const origin = () => `mcp:${(server.server.getClientVersion()?.name ?? "client").replace(/[^\w .()-]/g, "").slice(0, 60) || "client"}`;
+  const c = () => getClient(origin());
 
   server.registerTool("todocue_create_periodic_reminder", {
     title: "Create periodic reminder",
@@ -113,7 +115,7 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
     {
       title: "Create task",
       description:
-        "Create a task. Times: scheduledAt/dueAt/reminderAt accept ISO with offset or local ISO (interpreted in timezone). Use scheduledDate/dueDate for date-only plans. Add repeat {kind:'daily'} or {kind:'weekly',weekdays:[1..7]} (1=Mon) to create a recurring series; then scheduledTime/reminderTime (HH:mm) apply per instance. Pass idempotencyKey to make retries safe.",
+        "Create a task. Priority: none (普通), low (低), medium (重要), high (紧急). Set reminderAt explicitly for notifications. Times: scheduledAt/dueAt/reminderAt accept ISO with offset or local ISO (interpreted in timezone). Use scheduledDate/dueDate for date-only plans. Add repeat {kind:'daily'} or {kind:'weekly',weekdays:[1..7]} (1=Mon) to create a recurring series; then scheduledTime/reminderTime (HH:mm) apply per instance. Series have no shared deadline. Attachments apply to the first instance. Pass idempotencyKey to make retries safe.",
       inputSchema: CreateTaskInput.extend({ idempotencyKey: z.string().optional() }),
     },
     async ({ idempotencyKey, ...input }) => run(() => c().createTask(input, idempotencyKey ? { idempotencyKey } : undefined)),
@@ -122,7 +124,7 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
     "todocue_update_task",
     {
       title: "Update task",
-      description: "Update fields of a task (null clears a field). For a recurring instance only that instance changes. Pass expectedVersion to detect concurrent edits (VERSION_CONFLICT).",
+      description: "Update only supplied fields. Use null for nullable fields including estimateMinutes and reminderAt, and priority: 'none' for 普通. Combine addAttachments and removeAttachmentIds in one edit. For a recurring instance only that instance changes. Pass expectedVersion to detect concurrent edits (VERSION_CONFLICT).",
       inputSchema: UpdateTaskInput.extend({ id: z.string() }),
     },
     async ({ id, ...patch }) => run(() => c().updateTask(id, patch)),
@@ -176,7 +178,7 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
     "todocue_delete_task",
     {
       title: "Delete task",
-      description: "Permanently delete a task with its reminders and attachments. Cannot be undone; prefer todocue_cancel_task when the history should stay.",
+      description: "Move a task to the recycle bin. Prefer todocue_cancel_task when it should stay in task history.",
       inputSchema: IdVersioned,
       annotations: { destructiveHint: true },
     },
@@ -218,6 +220,77 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
     async (args) => run(() => c().listReminders(args)),
   );
   server.registerTool(
+    "todocue_add_checklist_items",
+    {
+      title: "Add checklist steps",
+      description: "Append steps to a task's checklist (its sub-steps, shown under the task in the app). Use for 'break this down'. Each step is one short line; at most 20 per call. Existing steps are kept.",
+      inputSchema: Id.extend({ items: z.array(z.string().min(1).max(200).regex(/^[^\r\n]+$/)).min(1).max(20) }),
+    },
+    async ({ id, items }) => run(async () => {
+      const path = `/tasks/${encodeURIComponent(id)}/checklist`;
+      let snapshot = await c().request<{ version: number; task: { version: number }; items: unknown[] }>("GET", path);
+      for (const title of items) {
+        snapshot = await c().request("PATCH", path, { action: "add", title, expectedVersion: snapshot.version, expectedTaskVersion: snapshot.task.version });
+      }
+      return snapshot;
+    }),
+  );
+
+  // ---- prompts: ready-made requests that show up as commands in MCP clients ----
+  const ask = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
+  server.registerPrompt("plan_today", {
+    title: "Plan my day",
+    description: "Look at today's TodoCue list and suggest an order and time blocks.",
+  }, () => ask([
+    "Plan my day with TodoCue.",
+    "1. Call todocue_context, then todocue_today.",
+    "2. Pick the three things that matter most today and say why in one line each.",
+    "3. Lay the rest out as time blocks from now until the end of my day, using each task's estimate (assume 30 minutes when there is none). Say plainly if it does not fit.",
+    "4. Only change tasks (times, dates, priorities) after I agree, then use todocue_update_task with the current version.",
+  ].join("\n")));
+  server.registerPrompt("weekly_review", {
+    title: "Weekly review",
+    description: "What got done this week, what slipped, and what next week holds.",
+  }, () => ask([
+    "Do a weekly review with TodoCue.",
+    "1. Call todocue_context. Then todocue_list_tasks with status done for the past 7 days, and the open tasks planned or due in the next 7 days.",
+    "2. Summarise in three short parts: done (grouped by project), slipped (overdue or moved more than once), next week (busiest days first).",
+    "3. Suggest at most three changes for next week. Apply none until I confirm.",
+  ].join("\n")));
+  server.registerPrompt("triage_overdue", {
+    title: "Sort out overdue tasks",
+    description: "Go through overdue tasks one at a time: today, tomorrow, next week or drop.",
+  }, () => ask([
+    "Help me clear my overdue TodoCue tasks.",
+    "1. Call todocue_context and todocue_today; take the tasks in the overdue section.",
+    "2. Show them as a short numbered list with how late each one is, and suggest today / tomorrow / next week / drop for each.",
+    "3. After I answer, apply each choice: move plan and deadline with todocue_update_task, or todocue_cancel_task for drop. Report what changed.",
+  ].join("\n")));
+  server.registerPrompt("split_task", {
+    title: "Break a task into steps",
+    description: "Turn one task into a short checklist of concrete next steps.",
+    argsSchema: z.object({ task: z.string().describe("task id (t_…) or part of its title") }),
+  }, ({ task }) => ask([
+    `Break this TodoCue task into steps: ${task}`,
+    "1. Find it (todocue_get_task for an id, otherwise todocue_list_tasks with a query) and read its notes.",
+    "2. Propose 3 to 7 concrete steps, each a short line starting with a verb, small enough to finish in one sitting.",
+    "3. After I confirm or edit them, add them with todocue_add_checklist_items.",
+  ].join("\n")));
+
+  // ---- resources: today's state, readable without a tool call ----
+  const json = (uri: URL, data: unknown) => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(data, null, 2) }] });
+  server.registerResource("today", "todocue://today", {
+    title: "Today in TodoCue",
+    description: "Today's list (overdue, due, planned, carried over) and what was completed today.",
+    mimeType: "application/json",
+  }, async (uri) => json(uri, await c().today()));
+  server.registerResource("next", "todocue://next", {
+    title: "Next task",
+    description: "The task to work on now, with its reason, and the ordered candidates.",
+    mimeType: "application/json",
+  }, async (uri) => json(uri, await c().next()));
+
+  server.registerTool(
     "todocue_doctor",
     { title: "Runtime diagnostics", description: "Runtime health: paths, notification authorization, counts and checks.", inputSchema: z.object({}), annotations: { readOnlyHint: true } },
     async () => run(() => c().doctor()),
@@ -225,6 +298,6 @@ export function buildMcpServer(getClient: () => TodoCueClient): McpServer {
   return server;
 }
 
-export function serveMcp(getClient: () => TodoCueClient): void {
+export function serveMcp(getClient: (origin?: string) => TodoCueClient): void {
   serveStdio(() => buildMcpServer(getClient));
 }

@@ -1,0 +1,69 @@
+.updates {
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 4px 16px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.updates-overview {
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--frost);
+}
+.updates-overview span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.updates h2 {
+  margin: 2px 0 5px;
+  font-size: var(--fs-2xl);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.updates h3 {
+  margin: 16px 0 4px;
+  font-size: var(--fs-base);
+}
+.updates button {
+  margin-top: 12px;
+  padding: 7px 14px;
+  font-weight: 600;
+  border-radius: var(--r-lg);
+  background: var(--frost);
+}
+.updates-overview button {
+  background: var(--orange);
+  color: var(--graphite);
+}
+.updates button:not(:disabled):hover {
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+.updates details {
+  margin-top: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rim);
+}
+.updates summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.updates summary:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 2px;
+}
+.updates ol {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  list-style: decimal;
+}
+.updates li + li,
+.updates [role="alert"],
+.updates-notes p {
+  margin-top: 8px;
+}
+.updates code,
+.updates-notes p {
+  user-select: text;
+  white-space: pre-wrap;
+}

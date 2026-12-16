@@ -20,7 +20,7 @@ sha2 = "0.10"
 dunce = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 futures-util = "0.3"
-tokio = { version = "1", features = ["sync", "time", "fs", "macros"] }
+tokio = { version = "1", features = ["sync", "time", "fs", "macros", "rt", "net", "io-util"] }
 url = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
@@ -28,8 +28,9 @@ tauri-plugin-dialog = "2"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+jiff = "0.2"
 windows-registry = "0.6"
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_WinRT", "Win32_System_Com", "Win32_UI_Shell", "Win32_Security", "UI_Notifications", "Data_Xml_Dom", "Win32_Globalization"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_WinRT", "Win32_System_Com", "Win32_UI_Shell", "Win32_Security", "UI_Notifications", "Data_Xml_Dom", "Win32_Globalization", "Win32_UI_Accessibility", "Win32_System_RemoteDesktop"] }
 
 [[bin]]
 name = "todocue-cli"

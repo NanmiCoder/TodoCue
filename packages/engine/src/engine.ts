@@ -16,6 +16,7 @@ import {
   UpdateTaskInput,
   priorityRank,
   type ContextInfo,
+  type DesktopReminderRef,
   type ExportBundle,
   type NextCandidate,
   type NextGroup,
@@ -23,6 +24,7 @@ import {
   type RuntimeEvent,
   type Series,
   type Task,
+  type ActivityEntry,
   type TodayItem,
   type TodayReason,
   type TodayResult,
@@ -31,10 +33,12 @@ import {
 } from "@todocue/shared";
 import { AttachmentStore } from "./attachments.js";
 import { PeriodicStore } from "./periodic.js";
-import type { SqliteDatabase } from "./db.js";
+import { statementCache, type SqliteDatabase, type SqliteStatement } from "./db.js";
 import { newReminderId, newSeriesId, newTaskId } from "./ids.js";
+import { installPlannerDeferrals } from "./planner.js";
 import {
   reminderFromRow,
+  RESET_REMINDER_DELIVERY,
   seriesFromRow,
   seriesToRow,
   taskFromRow,
@@ -48,11 +52,13 @@ import {
   addDays,
   assertTimezone,
   compareDates,
+  endOfLocalDay,
   formatLocal,
   localDateOf,
   localDateTimeToUtc,
   localIsoOf,
   parseInstant,
+  startOfLocalDay,
   systemClock,
   systemTimezone,
   toUtcIso,
@@ -78,6 +84,25 @@ interface PendingEvent {
 }
 
 const SNOOZE_DEFAULT_MINUTES = 10;
+/** Per-task tables that move to and from the trash with their task (each has a `trash_` twin). */
+export const TASK_METADATA = ["task_checklists", "task_stats", "task_origins"] as const;
+/** Activity older than this is dropped by `maintain()`. */
+export const ACTIVITY_RETENTION_MS = 30 * 24 * 3_600_000;
+/** How long a deleted task stays in the Trash before `maintain()` purges it. */
+export const TRASH_RETENTION_MS = 7 * 24 * 3_600_000;
+
+interface SortKey {
+  status: number;
+  finished: string;
+  future: boolean;
+  futureDate: string;
+  group: number;
+  priority: number;
+  due: string | null;
+  plan: string | null;
+  createdAt: string;
+  id: string;
+}
 
 export class TaskEngine {
   readonly db: SqliteDatabase;
@@ -86,19 +111,25 @@ export class TaskEngine {
   readonly horizonDays: number;
   readonly attachments: AttachmentStore;
   readonly periodic: PeriodicStore;
+  /** Prepared-statement cache for this connection; use it for repeated queries instead of `db.prepare`. */
+  readonly statement: (source: string) => SqliteStatement;
 
   private listeners = new Set<EventListener>();
   private seq = 0;
   private txDepth = 0;
   private pendingEvents: PendingEvent[] = [];
+  private boardCache = new Map<string, Task>();
+  private boardDataVersion = -1;
 
   constructor(opts: EngineOptions) {
     this.db = opts.db;
+    this.statement = statementCache(this.db);
     this.attachments = new AttachmentStore(this.db);
     this.clock = opts.clock ?? systemClock;
     this.horizonDays = opts.horizonDays ?? 30;
     this.timezone = this.resolveTimezone(opts.timezone);
     this.periodic = new PeriodicStore(this.db, this.clock, this.timezone, (type, id, related) => this.emit(type, id, related));
+    installPlannerDeferrals(this);
   }
 
   // ---------------------------------------------------------------------
@@ -119,13 +150,12 @@ export class TaskEngine {
   }
 
   getSetting(key: string): string | null {
-    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+    const row = this.statement("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
     return row?.value ?? null;
   }
 
   setSetting(key: string, value: string): void {
-    this.db
-      .prepare("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    this.statement("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(key, value);
   }
 
@@ -212,7 +242,7 @@ export class TaskEngine {
   // ---------------------------------------------------------------------
 
   private taskRow(id: string): TaskRow | undefined {
-    return this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined;
+    return this.statement("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined;
   }
 
   private requireTask(id: string): Task {
@@ -221,7 +251,80 @@ export class TaskEngine {
     return this.hydrateTask(row);
   }
 
-  private hydrateTask = (row: TaskRow): Task => ({ ...taskFromRow(row), attachments: this.attachments.list(row.id) });
+  private hydrateTask = (row: TaskRow): Task => {
+    const task: Task = { ...taskFromRow(row), attachments: this.attachments.list(row.id) };
+    const origin = this.statement("SELECT origin FROM task_origins WHERE task_id = ?").pluck().get(row.id) as string | undefined;
+    if (origin) task.origin = origin;
+    return task;
+  };
+
+  private hydrateRows(rows: TaskRow[]): Task[] {
+    if (!rows.length) return [];
+    const ids = rows.map(row => row.id);
+    const attachments = this.attachments.listMany(ids);
+    const origins = new Map((this.statement("SELECT task_id, origin FROM task_origins WHERE task_id IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(ids)) as { task_id: string; origin: string }[]).map(row => [row.task_id, row.origin]));
+    return rows.map(row => {
+      const task: Task = { ...taskFromRow(row), attachments: attachments.get(row.id) ?? [] };
+      const origin = origins.get(row.id);
+      if (origin) task.origin = origin;
+      return task;
+    });
+  }
+
+  /** Mark tasks as made by `origin` (`cli` or `mcp:<client>`), so the desktop can show and undo them. */
+  private stampOrigin(tasks: Task[], origin: string | undefined): void {
+    if (!origin) return;
+    // With agent review on, what an AI client adds waits for the person before joining the lists.
+    const pending = origin.startsWith("mcp") && this.agentReview() ? 1 : 0;
+    const stamp = this.statement("INSERT OR REPLACE INTO task_origins (task_id, origin, created_at, pending) VALUES (?, ?, ?, ?)");
+    for (const task of tasks) {
+      stamp.run(task.id, origin, this.nowIso(), pending);
+      task.origin = origin;
+    }
+  }
+
+  /** Whether tasks created by AI clients wait for confirmation before joining the desktop lists. */
+  agentReview(): boolean {
+    return this.getSetting("agent.review") === "true";
+  }
+
+  setAgentReview(enabled: boolean): boolean {
+    this.setSetting("agent.review", String(enabled));
+    return enabled;
+  }
+
+  /** Ids of AI-created tasks still waiting to be kept. */
+  private pendingReview(): Set<string> {
+    return new Set(this.statement("SELECT task_id FROM task_origins WHERE pending = 1").pluck().all() as string[]);
+  }
+
+  /** Keep an AI-created task: it joins the lists. Discarding one is an ordinary delete. */
+  acceptTask(id: string): Task {
+    return this.tx(() => {
+      const task = this.requireTask(id);
+      this.statement("UPDATE task_origins SET pending = 0 WHERE task_id = ?").run(id);
+      this.queueEvent({ type: "task.updated", id });
+      return task;
+    });
+  }
+
+  /** Record one write made through the CLI or MCP. */
+  recordActivity(entry: { origin: string; action: string; taskId?: string | null; title?: string | null }): void {
+    this.statement("INSERT INTO activity (at, origin, action, task_id, title) VALUES (?, ?, ?, ?, ?)")
+      .run(this.nowIso(), entry.origin, entry.action, entry.taskId ?? null, entry.title ?? null);
+  }
+
+  /** The newest CLI/MCP writes first. */
+  listActivity(limit = 200): ActivityEntry[] {
+    return (this.statement("SELECT id, at, origin, action, task_id, title FROM activity ORDER BY id DESC LIMIT ?")
+      .all(Math.max(1, Math.min(1000, limit))) as { id: number; at: string; origin: string; action: string; task_id: string | null; title: string | null }[])
+      .map(row => ({ id: row.id, at: row.at, origin: row.origin, action: row.action, taskId: row.task_id, title: row.title }));
+  }
+
+  pruneActivity(): number {
+    return this.statement("DELETE FROM activity WHERE at < ?").run(toUtcIso(new Date(this.now().getTime() - ACTIVITY_RETENTION_MS))).changes;
+  }
 
   getTask(id: string): Task {
     return this.requireTask(id);
@@ -230,16 +333,14 @@ export class TaskEngine {
   getTaskDetail(id: string): { task: Task; series: Series | null; reminder: Reminder | null } {
     const task = this.requireTask(id);
     const series = task.seriesId ? this.getSeries(task.seriesId) : null;
-    const reminderRow = this.db
-      .prepare("SELECT * FROM reminders WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
+    const reminderRow = this.statement("SELECT * FROM reminders WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
       .get(id) as ReminderRow | undefined;
     return { task, series, reminder: reminderRow ? reminderFromRow(reminderRow) : null };
   }
 
   private insertTask(task: Task): void {
     const r = taskToRow(task);
-    this.db
-      .prepare(
+    this.statement(
         `INSERT INTO tasks (id, title, notes, project, priority, estimate_minutes, scheduled_date, scheduled_at,
           due_date, due_at, reminder_at, timezone, status, completed_at, series_id, occurrence_date, version, created_at, updated_at)
          VALUES (@id, @title, @notes, @project, @priority, @estimate_minutes, @scheduled_date, @scheduled_at,
@@ -250,8 +351,7 @@ export class TaskEngine {
 
   private writeTask(task: Task): void {
     const r = taskToRow(task);
-    this.db
-      .prepare(
+    this.statement(
         `UPDATE tasks SET title=@title, notes=@notes, project=@project, priority=@priority, estimate_minutes=@estimate_minutes,
           scheduled_date=@scheduled_date, scheduled_at=@scheduled_at, due_date=@due_date, due_at=@due_at, reminder_at=@reminder_at,
           timezone=@timezone, status=@status, completed_at=@completed_at, series_id=@series_id, occurrence_date=@occurrence_date,
@@ -302,10 +402,11 @@ export class TaskEngine {
     }
   }
 
-  createTask(rawInput: CreateTaskInput): { task: Task; series: Series | null } {
+  createTask(rawInput: CreateTaskInput, opts: { origin?: string } = {}): { task: Task; series: Series | null } {
     const input = CreateTaskInput.parse(rawInput);
     return this.tx(() => {
       const result = this.createTaskRecord(input);
+      this.stampOrigin([result.task], opts.origin);
       if (input.attachments?.length) {
         // Recurrence attachments belong to the first instance, never implicitly to future tasks.
         this.attachments.add(result.task.id, input.attachments, this.nowIso());
@@ -463,21 +564,78 @@ export class TaskEngine {
     });
   }
 
-  /**
-   * Permanently remove a task of any status, with its reminders; attachments go with it by cascade.
-   * Returns the task as it was. A series instance is simply gone: `generatedThrough` only moves
-   * forward, so the generator never re-creates an occurrence it already covered.
-   */
   deleteTask(id: string, opts: { expectedVersion?: number } = {}): Task {
     return this.tx(() => {
       const task = this.requireTask(id);
       this.checkVersion(task, opts.expectedVersion);
-      // Reminder rows reference the task without a cascade; drop them first.
-      const reminders = this.db.prepare("DELETE FROM reminders WHERE task_id = ?").run(id).changes;
-      this.db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+      this.statement("INSERT INTO trash_tasks SELECT *, ? FROM tasks WHERE id = ?").run(this.nowIso(), id);
+      this.statement("INSERT INTO trash_attachments SELECT * FROM attachments WHERE task_id = ? ORDER BY rowid").run(id);
+      this.statement("INSERT INTO trash_reminders SELECT * FROM reminders WHERE task_id = ?").run(id);
+      this.statement("INSERT INTO trash_workflows SELECT task_id, version, context FROM task_workflows WHERE task_id = ?").run(id);
+      for (const table of TASK_METADATA) {
+        this.statement(`INSERT INTO trash_${table} SELECT * FROM ${table} WHERE task_id = ?`).run(id);
+        this.statement(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
+      }
+      const reminders = this.statement("DELETE FROM reminders WHERE task_id = ?").run(id).changes;
+      this.statement("DELETE FROM tasks WHERE id = ?").run(id);
       if (reminders > 0) this.queueEvent({ type: "reminder.updated", id: null, related: { taskId: id } });
       this.queueEvent({ type: "task.deleted", id, ...(task.seriesId ? { related: { seriesId: task.seriesId } } : {}) });
       return task;
+    });
+  }
+
+  listTrash() {
+    return this.statement(`SELECT id, title, project, status, version, deleted_at AS deletedAt,
+      (SELECT count(*) FROM trash_attachments WHERE task_id = trash_tasks.id) AS attachmentCount
+      FROM trash_tasks ORDER BY deleted_at DESC, rowid DESC`).all() as
+      (Pick<Task, "id" | "title" | "project" | "status" | "version"> & { deletedAt: string; attachmentCount: number })[];
+  }
+
+  private trashedTask(id: string, expectedVersion: number): Task {
+    const row = this.statement("SELECT * FROM trash_tasks WHERE id = ?").get(id) as TaskRow | undefined;
+    if (!row) throw TodoCueError.notFound("deleted task", id);
+    this.checkVersion(row, expectedVersion);
+    return taskFromRow(row);
+  }
+
+  private removeFromTrash(id: string): void {
+    this.statement("DELETE FROM trash_attachments WHERE task_id = ?").run(id);
+    this.statement("DELETE FROM trash_reminders WHERE task_id = ?").run(id);
+    for (const table of TASK_METADATA) this.statement(`DELETE FROM trash_${table} WHERE task_id = ?`).run(id);
+    this.statement("DELETE FROM trash_tasks WHERE id = ?").run(id);
+  }
+
+  purgeTask(id: string, expectedVersion: number): void {
+    this.tx(() => {
+      this.trashedTask(id, expectedVersion);
+      this.removeFromTrash(id);
+      this.queueEvent({ type: "task.deleted", id });
+    });
+  }
+
+  restoreTask(id: string, expectedVersion: number): Task {
+    return this.tx(() => {
+      const task = this.trashedTask(id, expectedVersion);
+      if (this.taskRow(id) || (task.seriesId && this.statement(
+        "SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?",
+      ).get(task.seriesId, task.occurrenceDate))) throw TodoCueError.invalidState("Task or occurrence already exists");
+      if (task.seriesId && task.status === "todo" && this.getSeries(task.seriesId).status === "stopped") {
+        task.seriesId = null;
+        task.occurrenceDate = null;
+      }
+      this.bump(task);
+      if (task.status === "todo" && task.reminderAt && task.reminderAt <= task.updatedAt) task.reminderAt = null;
+      this.insertTask(task);
+      this.statement("INSERT INTO attachments SELECT * FROM trash_attachments WHERE task_id = ? ORDER BY rowid").run(id);
+      this.statement("INSERT INTO reminders SELECT * FROM trash_reminders WHERE task_id = ?").run(id);
+      this.statement(`UPDATE reminders SET ${RESET_REMINDER_DELIVERY} WHERE task_id = ?`).run(id);
+      this.statement("INSERT INTO task_workflows SELECT task_id, version + 1, context, NULL FROM trash_workflows WHERE task_id = ?").run(id);
+      for (const table of TASK_METADATA) this.statement(`INSERT INTO ${table} SELECT * FROM trash_${table} WHERE task_id = ?`).run(id);
+      this.removeFromTrash(id);
+      this.syncReminder(task);
+      this.queueEvent({ type: "task.created", id, ...(task.seriesId ? { related: { seriesId: task.seriesId } } : {}) });
+      this.queueEvent({ type: "reminder.updated", id: null, related: { taskId: id } });
+      return this.requireTask(id);
     });
   }
 
@@ -519,6 +677,7 @@ export class TaskEngine {
       this.writeTask(draft);
       this.queueEvent({ type: "task.updated", id });
       this.syncReminder(draft);
+      this.statement("UPDATE reminders SET channel = 'snoozed' WHERE task_id = ? AND status = 'pending'").run(id);
       return draft;
     });
   }
@@ -540,14 +699,14 @@ export class TaskEngine {
       params.push(q.seriesId);
     }
     if (q.q) {
-      where.push("(title LIKE ? OR notes LIKE ?)");
-      const like = `%${q.q}%`;
+      // Escape LIKE wildcards so a search for "50%" or "_" matches those characters literally.
+      where.push("(title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')");
+      const like = `%${q.q.replace(/[\\%_]/g, "\\$&")}%`;
       params.push(like, like);
     }
-    const rows = this.db
-      .prepare(`SELECT * FROM tasks WHERE ${where.join(" AND ")} ORDER BY created_at ASC`)
+    const rows = this.statement(`SELECT * FROM tasks WHERE ${where.join(" AND ")} ORDER BY created_at ASC`)
       .all(...params) as TaskRow[];
-    let tasks = rows.map(this.hydrateTask);
+    let tasks = this.hydrateRows(rows);
     const includeUnscheduled = q.includeUnscheduled ?? true;
     if (q.from || q.to || !includeUnscheduled) {
       tasks = tasks.filter((t) => {
@@ -560,7 +719,7 @@ export class TaskEngine {
     }
     const now = this.now();
     const today = localDateOf(now, this.timezone);
-    tasks.sort((a, b) => this.compareTasks(a, b, now, today));
+    this.sortByTask(tasks, (t) => t, now, today);
     tasks = this.orderTasks(tasks, q.view ?? "all");
     if (q.limit) tasks = tasks.slice(0, q.limit);
     return tasks;
@@ -573,7 +732,7 @@ export class TaskEngine {
   }
 
   ordering(): OrderingState {
-    const row = this.db.prepare("SELECT revision, groups FROM list_ordering WHERE singleton = 1").get() as { revision: number; groups: string };
+    const row = this.statement("SELECT revision, groups FROM list_ordering WHERE singleton = 1").get() as { revision: number; groups: string };
     return { revision: row.revision, groups: JSON.parse(row.groups) as OrderedGroup[] };
   }
 
@@ -589,8 +748,8 @@ export class TaskEngine {
     return section ? `${today}:${section}` : null;
   }
 
-  private orderTasks(tasks: Task[], view: ListView): Task[] {
-    const groups = this.ordering().groups;
+  private orderTasks(tasks: Task[], view: ListView, { groups } = this.ordering()): Task[] {
+    if (!groups.some(group => group.view === view)) return tasks;
     // Sort each partition independently; mixing group-specific ranks in a global
     // comparator would be non-transitive when tasks from several projects interleave.
     const partitions = new Map<string | null, Task[]>();
@@ -615,15 +774,49 @@ export class TaskEngine {
     });
   }
 
+  private boardTasks(nested: boolean): Task[] {
+    if (nested) return this.openTasks();
+    const dataVersion = this.db.pragma("data_version", { simple: true }) as number;
+    const cache = new Map<string, Task>();
+    const changed: string[] = [];
+    const versions = this.statement("SELECT id, version FROM tasks WHERE status = 'todo'").iterate() as Iterable<Pick<Task, "id" | "version">>;
+    for (const { id, version } of versions) {
+      const saved = this.boardDataVersion === dataVersion && this.boardCache.get(id);
+      if (saved && saved.version === version) cache.set(id, saved);
+      else changed.push(id);
+    }
+    if (changed.length) {
+      const rows = this.statement("SELECT * FROM tasks WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(changed)) as TaskRow[];
+      for (const task of this.hydrateRows(rows)) cache.set(task.id, task);
+    }
+    this.boardDataVersion = dataVersion;
+    this.boardCache = cache;
+    return Array.from(cache.values(), task => ({ ...task, attachments: task.attachments.map(item => ({ ...item })) }));
+  }
+
   /** One consistent snapshot for the native client, including the mutation revision. */
   board() {
     this.ensureSeriesInstances();
-    return this.tx(() => ({
-      context: this.context(), today: this.todayView(), next: this.nextView(),
-      all: this.listTasks({ view: "all" }),
-      upcoming: this.listTasks({ view: "upcoming", from: addDays(this.today(), 1), includeUnscheduled: false }),
-      ordering: this.ordering(),
-    }));
+    const nested = this.db.inTransaction;
+    return this.tx(() => {
+      const context = this.context();
+      const ordering = this.ordering();
+      const now = new Date(context.now);
+      const pending = this.pendingReview();
+      const everything = this.boardTasks(nested);
+      const review = everything.filter(task => pending.has(task.id));
+      const tasks = pending.size ? everything.filter(task => !pending.has(task.id)) : everything;
+      this.sortByTask(tasks, (t) => t, now, context.today);
+      const today = this.buildToday(tasks, now, ordering);
+      const upcoming = tasks.filter(task => (this.planDate(task) ?? "") > context.today);
+      return {
+        context, today, next: this.buildNext(tasks, now, today),
+        all: this.orderTasks(tasks, "all", ordering),
+        upcoming: this.orderTasks(upcoming, "upcoming", ordering), ordering,
+        /** AI-created tasks waiting to be kept (agent review), oldest first. */
+        review,
+      };
+    });
   }
 
   private checkOrderingRevision(expected: number): OrderingState {
@@ -639,7 +832,7 @@ export class TaskEngine {
     const undo = { token, groups: before.groups, task: task ? {
       id: task.id, project: task.project, scheduledDate: task.scheduledDate, scheduledAt: task.scheduledAt,
     } : null };
-    this.db.prepare("UPDATE list_ordering SET groups = ?, revision = revision + 1, undo = ? WHERE singleton = 1")
+    this.statement("UPDATE list_ordering SET groups = ?, revision = revision + 1, undo = ? WHERE singleton = 1")
       .run(JSON.stringify(groups), JSON.stringify(undo));
     this.queueEvent({ type: "task.updated", id: task?.id ?? null });
     return { ordering: this.ordering(), undoToken: token };
@@ -695,14 +888,14 @@ export class TaskEngine {
     const input = UndoOrderInput.parse(raw);
     return this.tx(() => {
       this.checkOrderingRevision(input.expectedRevision);
-      const row = this.db.prepare("SELECT undo FROM list_ordering WHERE singleton = 1").get() as { undo: string | null };
+      const row = this.statement("SELECT undo FROM list_ordering WHERE singleton = 1").get() as { undo: string | null };
       const undo = row.undo ? JSON.parse(row.undo) as { token: string; groups: OrderedGroup[]; task: { id: string; project: string | null; scheduledDate: string | null; scheduledAt: string | null } | null } : null;
       if (!undo || undo.token !== input.token) throw TodoCueError.invalidState("任务列表已改变，无法撤销这次移动");
       if (undo.task) {
         const { id, ...patch } = undo.task;
         this.updateTask(id, patch);
       }
-      this.db.prepare("UPDATE list_ordering SET groups = ?, revision = revision + 1, undo = NULL WHERE singleton = 1").run(JSON.stringify(undo.groups));
+      this.statement("UPDATE list_ordering SET groups = ?, revision = revision + 1, undo = NULL WHERE singleton = 1").run(JSON.stringify(undo.groups));
       this.queueEvent({ type: "task.updated", id: undo.task?.id ?? null });
       return { ordering: this.ordering() };
     });
@@ -711,6 +904,12 @@ export class TaskEngine {
   // ---------------------------------------------------------------------
   // Ordering / today / next
   // ---------------------------------------------------------------------
+
+  private planKey(t: Task): string | null {
+    const date = this.planDate(t);
+    if (date === null) return null;
+    return t.scheduledAt ? `${date}|0|${t.scheduledAt}` : `${date}|1`;
+  }
 
   private dueKey(t: Task): string | null {
     if (t.dueAt) return t.dueAt;
@@ -752,50 +951,73 @@ export class TaskEngine {
   private static groupRank: Record<NextGroup, number> = { overdue: 0, due_today: 1, scheduled_reached: 2, unscheduled: 3 };
   private static statusRank: Record<Task["status"], number> = { todo: 0, done: 1, skipped: 2, cancelled: 3 };
 
-  private compareTasks(a: Task, b: Task, now: Date, today: string): number {
-    const nowIso = toUtcIso(now);
-    if (a.status !== b.status) return TaskEngine.statusRank[a.status] - TaskEngine.statusRank[b.status];
-    if (a.status !== "todo") return (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt);
+/** Everything the runtime order looks at, derived once per task instead of once per comparison. */
+  private sortKey(t: Task, nowIso: string, today: string): SortKey {
+    const future = t.status === "todo" && this.scheduledInFuture(t, nowIso, today);
+    return {
+      status: TaskEngine.statusRank[t.status],
+      finished: t.status === "todo" ? "" : t.completedAt ?? t.updatedAt,
+      future,
+      futureDate: future ? this.planDate(t) ?? "" : "",
+      group: t.status === "todo" ? TaskEngine.groupRank[this.groupOf(t, nowIso, today)] : 0,
+      priority: priorityRank[t.priority],
+      due: this.dueKey(t),
+      plan: this.planKey(t),
+      createdAt: t.createdAt,
+      id: t.id,
+    };
+  }
+
+  private static compareKeys(a: SortKey, b: SortKey): number {
+    if (a.status !== b.status) return a.status - b.status;
+    if (a.status !== 0) return b.finished.localeCompare(a.finished);
     // Future-scheduled tasks sort after everything currently actionable, by their plan date.
-    const fa = this.scheduledInFuture(a, nowIso, today);
-    const fb = this.scheduledInFuture(b, nowIso, today);
-    if (fa !== fb) return fa ? 1 : -1;
-    if (fa && fb) {
-      const pa = this.planDate(a) ?? "", pb = this.planDate(b) ?? "";
-      if (pa !== pb) return pa < pb ? -1 : 1;
+    if (a.future !== b.future) return a.future ? 1 : -1;
+    if (a.future && a.futureDate !== b.futureDate) return a.futureDate < b.futureDate ? -1 : 1;
+    if (a.group !== b.group) return a.group - b.group;
+    if (a.priority !== b.priority) return b.priority - a.priority;
+    if (a.due !== b.due) {
+      if (a.due === null) return 1;
+      if (b.due === null) return -1;
+      return a.due < b.due ? -1 : 1;
     }
-    const ga = TaskEngine.groupRank[this.groupOf(a, nowIso, today)];
-    const gb = TaskEngine.groupRank[this.groupOf(b, nowIso, today)];
-    if (ga !== gb) return ga - gb;
-    const pr = priorityRank[b.priority] - priorityRank[a.priority];
-    if (pr !== 0) return pr;
-    const da = this.dueKey(a), db = this.dueKey(b);
-    if (da !== db) {
-      if (da === null) return 1;
-      if (db === null) return -1;
-      return da < db ? -1 : 1;
-    }
-    const pa = this.planDate(a), pb = this.planDate(b);
-    if (pa !== pb) {
-      if (pa === null) return 1;
-      if (pb === null) return -1;
-      return pa < pb ? -1 : 1;
+    // Plans compare as a timeline: by day, then on the same day the tasks with a clock time first,
+    // earliest first (a 07:00 run must not sit below a 16:30 meeting), then the date-only ones.
+    if (a.plan !== b.plan) {
+      if (a.plan === null) return 1;
+      if (b.plan === null) return -1;
+      return a.plan < b.plan ? -1 : 1;
     }
     return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id.localeCompare(b.id);
   }
 
+  /** Sort items by their task in runtime order, computing each task's key once. */
+  private sortByTask<Item>(items: Item[], task: (item: Item) => Task, now: Date, today: string, first?: (a: Item, b: Item) => number): Item[] {
+    const nowIso = toUtcIso(now);
+    const keys = new Map<Task, SortKey>();
+    const key = (t: Task) => {
+      let k = keys.get(t);
+      if (!k) keys.set(t, k = this.sortKey(t, nowIso, today));
+      return k;
+    };
+    return items.sort((a, b) => first?.(a, b) || TaskEngine.compareKeys(key(task(a)), key(task(b))));
+  }
+
   private openTasks(): Task[] {
-    const rows = this.db.prepare("SELECT * FROM tasks WHERE status = 'todo'").all() as TaskRow[];
-    return rows.map(this.hydrateTask);
+    const rows = this.statement("SELECT * FROM tasks WHERE status = 'todo'").all() as TaskRow[];
+    return this.hydrateRows(rows);
   }
 
   todayView(): TodayResult {
     this.ensureSeriesInstances();
-    const now = this.now();
+    return this.buildToday(this.openTasks(), this.now(), this.ordering());
+  }
+
+  private buildToday(tasks: Task[], now: Date, ordering: OrderingState): TodayResult {
     const nowIso = toUtcIso(now);
     const today = localDateOf(now, this.timezone);
     const items: TodayItem[] = [];
-    for (const t of this.openTasks()) {
+    for (const t of tasks) {
       const reasons: TodayReason[] = [];
       if (this.isOverdue(t, nowIso, today)) reasons.push("overdue");
       else if (this.isDueToday(t, today)) reasons.push("due_today");
@@ -807,30 +1029,34 @@ export class TaskEngine {
       items.push({ task: t, reasons, section });
     }
     const sectionRank = { overdue: 0, must: 1, scheduled: 2 } as const;
-    items.sort((a, b) => sectionRank[a.section] - sectionRank[b.section] || this.compareTasks(a.task, b.task, now, today));
-    const ordered = this.orderTasks(items.map(i => i.task), "today");
+    this.sortByTask(items, (item) => item.task, now, today, (a, b) => sectionRank[a.section] - sectionRank[b.section]);
+    const ordered = this.orderTasks(items.map(i => i.task), "today", ordering);
     const positions = new Map(ordered.map((t, i) => [t.id, i]));
     items.sort((a, b) => positions.get(a.task.id)! - positions.get(b.task.id)!);
-    const completedRows = this.db
-      .prepare("SELECT * FROM tasks WHERE status = 'done' AND completed_at IS NOT NULL ORDER BY completed_at DESC")
-      .all() as TaskRow[];
-    const completed = completedRows.map(this.hydrateTask).filter((t) => localDateOf(t.completedAt!, this.timezone) === today);
+    const completedRows = this.statement("SELECT * FROM tasks WHERE status = 'done' AND completed_at >= ? AND completed_at < ? ORDER BY completed_at DESC")
+      .all(startOfLocalDay(today, this.timezone), endOfLocalDay(today, this.timezone)) as TaskRow[];
+    const completed = this.hydrateRows(completedRows);
     return { date: today, timezone: this.timezone, now: nowIso, remaining: items.length, items, completed };
   }
 
   nextView(): NextResult {
     this.ensureSeriesInstances();
     const now = this.now();
+    const tasks = this.openTasks();
+    return this.buildNext(tasks, now, this.buildToday(tasks, now, this.ordering()));
+  }
+
+  private buildNext(tasks: Task[], now: Date, todayResult: TodayResult): NextResult {
     const nowIso = toUtcIso(now);
     const today = localDateOf(now, this.timezone);
     const candidates: NextCandidate[] = [];
-    for (const t of this.openTasks()) {
+    for (const t of tasks) {
       if (this.scheduledInFuture(t, nowIso, today)) continue;
       const group = this.groupOf(t, nowIso, today);
       candidates.push({ task: t, group, reason: this.describeReason(t, group, today) });
     }
-    candidates.sort((a, b) => this.compareTasks(a.task, b.task, now, today));
-    const todayIds = this.todayView().items.map(i => i.task.id);
+    this.sortByTask(candidates, (item) => item.task, now, today);
+    const todayIds = todayResult.items.map(i => i.task.id);
     const positions = new Map(todayIds.map((id, i) => [id, i]));
     candidates.sort((a, b) => (positions.get(a.task.id) ?? Number.MAX_SAFE_INTEGER) - (positions.get(b.task.id) ?? Number.MAX_SAFE_INTEGER));
     return { now: nowIso, timezone: this.timezone, next: candidates[0] ?? null, candidates };
@@ -861,7 +1087,7 @@ export class TaskEngine {
   // ---------------------------------------------------------------------
 
   private seriesRow(id: string): SeriesRow | undefined {
-    return this.db.prepare("SELECT * FROM series WHERE id = ?").get(id) as SeriesRow | undefined;
+    return this.statement("SELECT * FROM series WHERE id = ?").get(id) as SeriesRow | undefined;
   }
 
   getSeries(id: string): Series {
@@ -873,15 +1099,14 @@ export class TaskEngine {
   listSeries(opts: { status?: Series["status"] } = {}): Series[] {
     const rows = (
       opts.status
-        ? this.db.prepare("SELECT * FROM series WHERE status = ? ORDER BY created_at").all(opts.status)
-        : this.db.prepare("SELECT * FROM series ORDER BY created_at").all()
+        ? this.statement("SELECT * FROM series WHERE status = ? ORDER BY created_at").all(opts.status)
+        : this.statement("SELECT * FROM series ORDER BY created_at").all()
     ) as SeriesRow[];
     return rows.map(seriesFromRow);
   }
 
   getSeriesTasks(seriesId: string): Task[] {
-    const rows = this.db
-      .prepare("SELECT * FROM tasks WHERE series_id = ? ORDER BY occurrence_date ASC")
+    const rows = this.statement("SELECT * FROM tasks WHERE series_id = ? ORDER BY occurrence_date ASC")
       .all(seriesId) as TaskRow[];
     return rows.map(this.hydrateTask);
   }
@@ -889,8 +1114,7 @@ export class TaskEngine {
   private writeSeries(s: Series, insert: boolean): void {
     const r = seriesToRow(s);
     if (insert) {
-      this.db
-        .prepare(
+      this.statement(
           `INSERT INTO series (id, title, notes, project, priority, estimate_minutes, rule_kind, weekdays, scheduled_time, reminder_time,
              timezone, start_date, end_date, status, stopped_at, generated_through, version, created_at, updated_at)
            VALUES (@id, @title, @notes, @project, @priority, @estimate_minutes, @rule_kind, @weekdays, @scheduled_time, @reminder_time,
@@ -898,8 +1122,7 @@ export class TaskEngine {
         )
         .run(r);
     } else {
-      this.db
-        .prepare(
+      this.statement(
           `UPDATE series SET title=@title, notes=@notes, project=@project, priority=@priority, estimate_minutes=@estimate_minutes,
              rule_kind=@rule_kind, weekdays=@weekdays, scheduled_time=@scheduled_time, reminder_time=@reminder_time, timezone=@timezone,
              start_date=@start_date, end_date=@end_date, status=@status, stopped_at=@stopped_at, generated_through=@generated_through,
@@ -909,7 +1132,7 @@ export class TaskEngine {
     }
   }
 
-  createSeries(rawInput: CreateSeriesInput): { series: Series; tasks: Task[] } {
+  createSeries(rawInput: CreateSeriesInput, opts: { origin?: string } = {}): { series: Series; tasks: Task[] } {
     const input = CreateSeriesInput.parse(rawInput);
     const tz = input.timezone ? assertTimezone(input.timezone) : this.timezone;
     if (input.endDate && input.startDate && compareDates(input.endDate, input.startDate) < 0) {
@@ -940,6 +1163,7 @@ export class TaskEngine {
       this.writeSeries(series, true);
       this.queueEvent({ type: "series.created", id: series.id });
       const tasks = this.generateInstances(series);
+      this.stampOrigin(tasks.slice(0, 1), opts.origin);
       return { series: this.getSeries(series.id), tasks };
     });
   }
@@ -954,8 +1178,7 @@ export class TaskEngine {
       this.writeSeries(draft, false);
       this.queueEvent({ type: "series.updated", id });
       // Cancel instances that have not started (occurrence after today); keep today's and history.
-      const rows = this.db
-        .prepare("SELECT * FROM tasks WHERE series_id = ? AND status = 'todo' AND occurrence_date > ?")
+      const rows = this.statement("SELECT * FROM tasks WHERE series_id = ? AND status = 'todo' AND occurrence_date > ?")
         .all(id, today) as TaskRow[];
       const cancelled: string[] = [];
       for (const row of rows) {
@@ -976,7 +1199,9 @@ export class TaskEngine {
     const active = this.listSeries({ status: "active" });
     if (active.length === 0) return 0;
     const horizonEnd = addDays(this.today(), this.horizonDays);
-    const needing = active.filter((s) => !s.generatedThrough || compareDates(s.generatedThrough, horizonEnd) < 0);
+    // A series whose end date is already generated is finished; skipping it keeps reads out of a write transaction.
+    const needing = active.filter((s) => !s.generatedThrough || (compareDates(s.generatedThrough, horizonEnd) < 0
+      && !(s.endDate && compareDates(s.generatedThrough, s.endDate) >= 0)));
     if (needing.length === 0) return 0;
     return this.tx(() => needing.reduce((n, s) => n + this.generateInstances(s).length, 0));
   }
@@ -996,11 +1221,11 @@ export class TaskEngine {
     const created: Task[] = [];
     if (compareDates(from, to) > 0) {
       if (!series.generatedThrough || compareDates(series.generatedThrough, to) < 0) {
-        this.db.prepare("UPDATE series SET generated_through = ? WHERE id = ?").run(to, series.id);
+        this.statement("UPDATE series SET generated_through = ? WHERE id = ?").run(to, series.id);
       }
       return created;
     }
-    const exists = this.db.prepare("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?");
+    const exists = this.statement("SELECT 1 FROM tasks WHERE series_id = ? AND occurrence_date = ?");
     for (let d = from; compareDates(d, to) <= 0; d = addDays(d, 1)) {
       if (!this.matchesRule(series, d)) continue;
       if (exists.get(series.id, d)) continue;
@@ -1035,7 +1260,7 @@ export class TaskEngine {
       this.syncReminder(task);
       created.push(task);
     }
-    this.db.prepare("UPDATE series SET generated_through = ? WHERE id = ?").run(to, series.id);
+    this.statement("UPDATE series SET generated_through = ? WHERE id = ?").run(to, series.id);
     return created;
   }
 
@@ -1044,15 +1269,13 @@ export class TaskEngine {
   // ---------------------------------------------------------------------
 
   private pendingReminderFor(taskId: string): ReminderRow | undefined {
-    return this.db
-      .prepare("SELECT * FROM reminders WHERE task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1")
+    return this.statement("SELECT * FROM reminders WHERE task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1")
       .get(taskId) as ReminderRow | undefined;
   }
 
   private cancelPendingReminders(taskId: string): void {
     const nowIso = this.nowIso();
-    const res = this.db
-      .prepare("UPDATE reminders SET status = 'cancelled', updated_at = ? WHERE task_id = ? AND status = 'pending'")
+    const res = this.statement("UPDATE reminders SET status = 'cancelled', updated_at = ? WHERE task_id = ? AND status = 'pending'")
       .run(nowIso, taskId);
     if (res.changes > 0) this.queueEvent({ type: "reminder.updated", id: null, related: { taskId } });
   }
@@ -1070,14 +1293,12 @@ export class TaskEngine {
     // this, any updateTask after delivery inserts a fresh pending row for the past fire time and
     // the scheduler announces it again as a "missed" reminder. A reminder time that actually
     // changes yields a different fire_at and is not affected.
-    const handled = this.db
-      .prepare("SELECT 1 FROM reminders WHERE task_id = ? AND fire_at = ? AND status IN ('submitted', 'missed', 'failed') LIMIT 1")
+    const handled = this.statement("SELECT 1 FROM reminders WHERE task_id = ? AND fire_at = ? AND status IN ('submitted', 'missed', 'failed') LIMIT 1")
       .get(task.id, task.reminderAt);
     if (handled) return;
     const nowIso = this.nowIso();
     const id = newReminderId();
-    this.db
-      .prepare(
+    this.statement(
         `INSERT INTO reminders (id, task_id, fire_at, status, attempts, last_error, submitted_at, channel, next_attempt_at, created_at, updated_at)
          VALUES (?, ?, ?, 'pending', 0, NULL, NULL, NULL, NULL, ?, ?)`,
       )
@@ -1100,14 +1321,37 @@ export class TaskEngine {
     }
     const sql = `SELECT * FROM reminders ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY fire_at ASC LIMIT ?`;
     params.push(q.limit ?? 200);
-    return (this.db.prepare(sql).all(...params) as ReminderRow[]).map(reminderFromRow);
+    return (this.statement(sql).all(...params) as ReminderRow[]).map(reminderFromRow);
+  }
+
+  unhandledReminders(): DesktopReminderRef[] {
+    return this.statement(`
+      SELECT r.id, r.task_id AS taskId, r.fire_at AS fireAt FROM tasks t JOIN reminders r
+        ON r.task_id = t.id AND r.fire_at = t.reminder_at
+      WHERE t.status = 'todo' AND r.status != 'cancelled' AND r.fire_at <= ?
+        AND (r.cue_emitted_at IS NOT NULL OR r.status IN ('submitted', 'missed', 'failed'))
+      ORDER BY t.priority = 'high' DESC, r.fire_at DESC, r.rowid DESC
+    `).all(this.nowIso()) as DesktopReminderRef[];
+  }
+
+  nextReminderAtMs(): number {
+    const pending = this.statement(
+      "SELECT fire_at, next_attempt_at FROM reminders WHERE status = 'pending' ORDER BY fire_at",
+    ).iterate() as Iterable<Pick<ReminderRow, "fire_at" | "next_attempt_at">>;
+    let next = Infinity;
+    for (const row of pending) {
+      const fire = Date.parse(row.fire_at);
+      if (fire >= next) break;
+      if (!row.next_attempt_at) return fire;
+      next = Math.min(next, Math.max(fire, Date.parse(row.next_attempt_at)));
+    }
+    return next;
   }
 
   /** Pending reminders whose time has come (and whose retry backoff, if any, elapsed). */
   dueReminders(): Reminder[] {
     const nowIso = this.nowIso();
-    const rows = this.db
-      .prepare(
+    const rows = this.statement(
         `SELECT * FROM reminders WHERE status = 'pending' AND fire_at <= ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
          ORDER BY fire_at ASC`,
       )
@@ -1120,11 +1364,11 @@ export class TaskEngine {
     this.tx(() => {
       const pending: { id: string; task_id: string; fire_at: string }[] = [];
       for (const id of ids) {
-        const row = this.db.prepare(`SELECT r.id, r.task_id, r.fire_at FROM reminders r JOIN tasks t ON t.id = r.task_id
+        const row = this.statement(`SELECT r.id, r.task_id, r.fire_at FROM reminders r JOIN tasks t ON t.id = r.task_id
           WHERE r.id = ? AND r.cue_emitted_at IS NULL AND r.status = 'pending'
             AND t.status = 'todo' AND t.reminder_at = r.fire_at`).get(id) as { id: string; task_id: string; fire_at: string } | undefined;
         if (!row) continue;
-        this.db.prepare("UPDATE reminders SET cue_emitted_at = ? WHERE id = ?").run(this.nowIso(), id);
+        this.statement("UPDATE reminders SET cue_emitted_at = ? WHERE id = ?").run(this.nowIso(), id);
         pending.push(row);
       }
       if (pending.length) this.queueEvent({ type: "reminder.fired", id: pending[0]!.id,
@@ -1134,11 +1378,10 @@ export class TaskEngine {
 
   markReminderSubmitted(id: string, channel: string, status: "submitted" | "missed" = "submitted"): void {
     const nowIso = this.nowIso();
-    const row = this.db.prepare("SELECT task_id FROM reminders WHERE id = ?").get(id) as { task_id: string } | undefined;
+    const row = this.statement("SELECT task_id FROM reminders WHERE id = ?").get(id) as { task_id: string } | undefined;
     // Only a still-pending row is updated: when the task was completed or edited while the
     // notification was being handed over, the row is already cancelled and must stay that way.
-    const res = this.db
-      .prepare(
+    const res = this.statement(
         "UPDATE reminders SET status = ?, channel = ?, submitted_at = ?, attempts = attempts + 1, last_error = NULL, updated_at = ? WHERE id = ? AND status = 'pending'",
       )
       .run(status, channel, nowIso, nowIso, id);
@@ -1152,7 +1395,7 @@ export class TaskEngine {
    */
   markReminderFailed(id: string, error: string, opts: { retryInMs?: number; maxAttempts?: number; giveUpAt?: string } = {}): void {
     const nowIso = this.nowIso();
-    const row = this.db.prepare("SELECT task_id, attempts, status FROM reminders WHERE id = ?").get(id) as
+    const row = this.statement("SELECT task_id, attempts, status FROM reminders WHERE id = ?").get(id) as
       | { task_id: string; attempts: number; status: string }
       | undefined;
     if (!row || row.status !== "pending") return;
@@ -1160,13 +1403,12 @@ export class TaskEngine {
     const exhausted = opts.maxAttempts !== undefined && attempts >= opts.maxAttempts;
     const expired = opts.giveUpAt !== undefined && nowIso >= opts.giveUpAt;
     if (exhausted || expired || opts.retryInMs === undefined) {
-      this.db
-        .prepare("UPDATE reminders SET status = 'failed', attempts = ?, last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?")
-        .run(attempts, error, nowIso, id);
+      // A terminal failure also ends the scheduler's delivery state: a later re-queue starts fresh.
+      this.statement(`UPDATE reminders SET status = 'failed', attempts = ?, last_error = ?, next_attempt_at = NULL, updated_at = ?,
+        ${RESET_REMINDER_DELIVERY} WHERE id = ?`).run(attempts, error, nowIso, id);
     } else {
       const next = toUtcIso(new Date(this.now().getTime() + opts.retryInMs));
-      this.db
-        .prepare("UPDATE reminders SET attempts = ?, last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?")
+      this.statement("UPDATE reminders SET attempts = ?, last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?")
         .run(attempts, error, next, nowIso, id);
     }
     this.emit("reminder.updated", id, { taskId: row.task_id });
@@ -1180,8 +1422,7 @@ export class TaskEngine {
   requeueFailedReminders(windowMs: number): number {
     const nowIso = this.nowIso();
     const since = toUtcIso(new Date(this.now().getTime() - windowMs));
-    const res = this.db
-      .prepare(
+    const res = this.statement(
         `UPDATE reminders SET status = 'pending', next_attempt_at = NULL, updated_at = ?
          WHERE status = 'failed' AND fire_at >= ?
            AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = reminders.task_id AND t.status = 'todo' AND t.reminder_at = reminders.fire_at)`,
@@ -1200,12 +1441,12 @@ export class TaskEngine {
     lastError: { message: string; at: string } | null;
   } {
     const recentSince = toUtcIso(new Date(this.now().getTime() - recentWindowMs));
-    const recentFailed = this.db.prepare("SELECT COUNT(*) AS n FROM reminders WHERE status = 'failed' AND fire_at >= ?").get(recentSince) as { n: number };
+    const recentFailed = this.statement("SELECT COUNT(*) AS n FROM reminders WHERE status = 'failed' AND fire_at >= ?").get(recentSince) as { n: number };
     const cutoff = toUtcIso(new Date(this.now().getTime() - overdueAfterMs));
-    const overdue = this.db.prepare("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending' AND fire_at <= ?").get(cutoff) as { n: number };
-    const retrying = this.db.prepare("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending' AND last_error IS NOT NULL").get() as { n: number };
-    const last = this.db
-      .prepare("SELECT last_error, updated_at FROM reminders WHERE last_error IS NOT NULL AND status IN ('pending', 'failed') ORDER BY updated_at DESC LIMIT 1")
+    const overdue = this.statement("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending' AND fire_at <= ? AND deferred = 0")
+      .get(cutoff) as { n: number };
+    const retrying = this.statement("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending' AND last_error IS NOT NULL").get() as { n: number };
+    const last = this.statement("SELECT last_error, updated_at FROM reminders WHERE last_error IS NOT NULL AND status IN ('pending', 'failed') ORDER BY updated_at DESC LIMIT 1")
       .get() as { last_error: string; updated_at: string } | undefined;
     return { overduePending: overdue.n, retrying: retrying.n, recentFailed: recentFailed.n, lastError: last ? { message: last.last_error, at: last.updated_at } : null };
   }
@@ -1214,7 +1455,7 @@ export class TaskEngine {
   tasksById(ids: string[]): Map<string, Task> {
     const map = new Map<string, Task>();
     if (ids.length === 0) return map;
-    const rows = this.db.prepare(`SELECT * FROM tasks WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as TaskRow[];
+    const rows = this.statement(`SELECT * FROM tasks WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as TaskRow[];
     for (const r of rows) map.set(r.id, this.hydrateTask(r));
     return map;
   }
@@ -1224,23 +1465,44 @@ export class TaskEngine {
   // ---------------------------------------------------------------------
 
   idempotencyGet(key: string): { requestHash: string; statusCode: number; body: string } | null {
-    const row = this.db.prepare("SELECT request_hash, status_code, response_body FROM idempotency WHERE key = ?").get(key) as
+    const row = this.statement("SELECT request_hash, status_code, response_body FROM idempotency WHERE key = ?").get(key) as
       | { request_hash: string; status_code: number; response_body: string }
       | undefined;
     return row ? { requestHash: row.request_hash, statusCode: row.status_code, body: row.response_body } : null;
   }
 
   idempotencyPut(key: string, requestHash: string, statusCode: number, body: string): void {
-    this.db
-      .prepare(
+    this.statement(
         "INSERT OR REPLACE INTO idempotency(key, request_hash, status_code, response_body, created_at) VALUES (?, ?, ?, ?, ?)",
       )
       .run(key, requestHash, statusCode, body, this.nowIso());
   }
 
+  /**
+   * Permanently removes tasks that have been in the Trash longer than `maxAgeMs` (default 7 days),
+   * with their attachments, reminders and metadata. Existing backups are not touched.
+   */
+  purgeExpiredTrash(maxAgeMs = TRASH_RETENTION_MS): number {
+    const cutoff = toUtcIso(new Date(this.now().getTime() - maxAgeMs));
+    return this.tx(() => {
+      const ids = (this.statement("SELECT id FROM trash_tasks WHERE deleted_at < ?").all(cutoff) as { id: string }[]).map((row) => row.id);
+      for (const id of ids) {
+        this.removeFromTrash(id);
+        this.queueEvent({ type: "task.deleted", id });
+      }
+      return ids.length;
+    });
+  }
+
+  /** Housekeeping for a long-running runtime: expired idempotency records and Trash. */
+  maintain(): { idempotency: number; trash: number } {
+    this.pruneActivity();
+    return { idempotency: this.pruneIdempotency(), trash: this.purgeExpiredTrash() };
+  }
+
   pruneIdempotency(maxAgeMs = 24 * 3600_000): number {
     const cutoff = toUtcIso(new Date(this.now().getTime() - maxAgeMs));
-    return this.db.prepare("DELETE FROM idempotency WHERE created_at < ?").run(cutoff).changes;
+    return this.statement("DELETE FROM idempotency WHERE created_at < ?").run(cutoff).changes;
   }
 
   // ---------------------------------------------------------------------
@@ -1248,7 +1510,7 @@ export class TaskEngine {
   // ---------------------------------------------------------------------
 
   counts(): { tasks: number; todo: number; series: number; pendingReminders: number; failedReminders: number } {
-    const one = (sql: string) => (this.db.prepare(sql).get() as { n: number }).n;
+    const one = (sql: string) => (this.statement(sql).get() as { n: number }).n;
     return {
       tasks: one("SELECT COUNT(*) n FROM tasks"),
       todo: one("SELECT COUNT(*) n FROM tasks WHERE status = 'todo'"),
@@ -1259,17 +1521,16 @@ export class TaskEngine {
   }
 
   exportBundle(): ExportBundle {
-    const tasks = (this.db.prepare("SELECT * FROM tasks ORDER BY created_at").all() as TaskRow[]).map(this.hydrateTask);
-    const series = (this.db.prepare("SELECT * FROM series ORDER BY created_at").all() as SeriesRow[]).map(seriesFromRow);
-    const reminders = (this.db.prepare("SELECT * FROM reminders ORDER BY created_at").all() as ReminderRow[]).map(reminderFromRow);
-    const periodicOccurrences = (this.db.prepare("SELECT data FROM periodic_occurrences ORDER BY scheduled_at").all() as { data: string }[]).map((row) => JSON.parse(row.data));
+    const tasks = (this.statement("SELECT * FROM tasks ORDER BY created_at").all() as TaskRow[]).map(this.hydrateTask);
+    const series = (this.statement("SELECT * FROM series ORDER BY created_at").all() as SeriesRow[]).map(seriesFromRow);
+    const reminders = (this.statement("SELECT * FROM reminders ORDER BY created_at").all() as ReminderRow[]).map(reminderFromRow);
+    const periodicOccurrences = (this.statement("SELECT data FROM periodic_occurrences ORDER BY scheduled_at").all() as { data: string }[]).map((row) => JSON.parse(row.data));
     return { format: "todocue-export", version: 1, exportedAt: this.nowIso(), timezone: this.timezone, tasks, series, reminders,
       ordering: this.ordering(), attachments: this.attachments.export(), periodicReminders: this.periodic.list(), periodicOccurrences };
   }
 
   projects(): string[] {
-    const rows = this.db
-      .prepare("SELECT DISTINCT project FROM tasks WHERE project IS NOT NULL AND project <> '' ORDER BY project")
+    const rows = this.statement("SELECT DISTINCT project FROM tasks WHERE project IS NOT NULL AND project <> '' ORDER BY project")
       .all() as { project: string }[];
     return rows.map((r) => r.project);
   }

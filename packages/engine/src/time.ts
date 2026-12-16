@@ -70,9 +70,18 @@ export function isoToDate(iso: string): Date {
 }
 
 /** Local calendar date (YYYY-MM-DD) of an instant in tz. */
+/** Sorting compares the same few hundred instants thousands of times; a Luxon parse each time
+ *  dominated building the board. Pure in (instant, zone), so a bounded memo is safe. */
+const localDates = new Map<string, string>();
 export function localDateOf(instant: Date | string, tz: string): string {
-  const dt = (typeof instant === "string" ? DateTime.fromISO(instant) : DateTime.fromJSDate(instant)).setZone(tz);
-  return dt.toISODate() as string;
+  if (typeof instant !== "string") return DateTime.fromJSDate(instant).setZone(tz).toISODate() as string;
+  const key = `${tz}|${instant}`;
+  const hit = localDates.get(key);
+  if (hit !== undefined) return hit;
+  const value = DateTime.fromISO(instant).setZone(tz).toISODate() as string;
+  if (localDates.size >= 20_000) localDates.clear();
+  localDates.set(key, value);
+  return value;
 }
 
 export function localIsoOf(instant: Date | string, tz: string): string {

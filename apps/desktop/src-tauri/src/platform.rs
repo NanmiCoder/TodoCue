@@ -77,6 +77,35 @@ pub fn allow_activation(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 #[cfg(windows)]
+pub fn panel_lost_focus(window: &WebviewWindow) -> Result<bool, String> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetForegroundWindow};
+    let panel = HWND(window.hwnd().map_err(|error| error.to_string())?.0 as *mut _);
+    Ok(external_foreground(panel, unsafe { GetForegroundWindow() }))
+}
+
+#[cfg(windows)]
+fn external_foreground(
+    panel: windows::Win32::Foundation::HWND,
+    foreground: windows::Win32::Foundation::HWND,
+) -> bool {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::IsWindowEnabled,
+        WindowsAndMessaging::{GetAncestor, GetWindowThreadProcessId, GA_ROOTOWNER},
+    };
+    if foreground.0.is_null() || foreground == panel {
+        return false;
+    }
+    unsafe {
+        if !IsWindowEnabled(panel).as_bool() || GetAncestor(foreground, GA_ROOTOWNER) == panel {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(foreground, Some(&mut pid));
+        pid != 0 && pid != std::process::id()
+    }
+}
+
+#[cfg(windows)]
 fn on_window_thread(
     window: &WebviewWindow,
     operation: impl FnOnce(&WebviewWindow) -> Result<(), String> + Send + 'static,
@@ -139,7 +168,7 @@ pub fn monitor_notch_clicks(app: &tauri::AppHandle) -> Result<(), String> {
     NOTCH_MOUSE_MONITORS.with(|stored| stored.borrow_mut().extend(monitors.into_iter().flatten()));
     Ok(())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn monitor_notch_clicks(_app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
@@ -184,9 +213,42 @@ pub fn notch_level(window: &WebviewWindow) -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn notch_level(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(windows)]
+fn panel_region(width: i32, height: i32, scale: f64) -> windows::Win32::Graphics::Gdi::HRGN {
+    use windows::Win32::Graphics::Gdi::CreateRoundRectRgn;
+    let diameter = (24.0 * scale).round() as i32;
+    unsafe { CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter) }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn panel_corners_exclude_the_desktop_at_fractional_dpi() {
+    use windows::Win32::Graphics::Gdi::{DeleteObject, PtInRegion};
+    for scale in [1.0_f64, 1.25, 1.5, 1.75, 2.0] {
+        let width = (341.0 * scale).round() as i32;
+        let height = (679.0 * scale).round() as i32;
+        let region = panel_region(width, height, scale);
+        assert!(!region.is_invalid());
+        unsafe {
+            for horizontal in [0, width - 1] {
+                for vertical in [0, height - 1] {
+                    assert!(!PtInRegion(region, horizontal, vertical).as_bool());
+                }
+                assert!(PtInRegion(region, horizontal, height / 2).as_bool());
+            }
+            for vertical in [0, height - 1] {
+                assert!(PtInRegion(region, width / 2, vertical).as_bool());
+            }
+            assert!(!PtInRegion(region, width, height / 2).as_bool());
+            assert!(!PtInRegion(region, width / 2, height).as_bool());
+            let _ = DeleteObject(region.into());
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -212,31 +274,59 @@ pub fn configure(
             style |= WS_EX_NOACTIVATE.0;
         }
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style as isize);
-        let radius = if window.label() == "notch" {
-            if height <= 32.0 {
-                12.0
-            } else {
-                24.0
+        let region = if window.label() == "panel" {
+            let mut bounds = windows::Win32::Foundation::RECT::default();
+            GetWindowRect(hwnd, &mut bounds).map_err(|error| error.to_string())?;
+            let actual_width = bounds.right - bounds.left;
+            let actual_height = bounds.bottom - bounds.top;
+            if actual_width <= 0 || actual_height <= 0 {
+                return Ok(());
             }
+            panel_region(actual_width, actual_height, scale)
         } else {
-            42.0
+            use crate::notch_display::Placement;
+            use tauri::Manager;
+            let radius = if height <= 32.0 { 12.0 } else { 24.0 };
+            let offset = (radius * scale).round() as i32;
+            let placement = window
+                .state::<crate::Desktop>()
+                .settings
+                .lock()
+                .unwrap()
+                .notch_placement
+                .clone();
+            CreateRoundRectRgn(
+                if placement == Placement::Left {
+                    -offset
+                } else {
+                    0
+                },
+                if placement == Placement::Top {
+                    -offset
+                } else {
+                    0
+                },
+                (width * scale).ceil() as i32
+                    + 1
+                    + if placement == Placement::Right {
+                        offset
+                    } else {
+                        0
+                    },
+                (height * scale).ceil() as i32
+                    + 1
+                    + if placement == Placement::Bottom {
+                        offset
+                    } else {
+                        0
+                    },
+                offset * 2,
+                offset * 2,
+            )
         };
-        use tauri::Manager;
-        let placement = window.state::<crate::Desktop>().settings.lock().unwrap().notch_placement.clone();
-        let notch = window.label() == "notch";
-        let top = if notch && placement == crate::notch_display::Placement::Top {
-            -(radius * scale).round() as i32
-        } else { 0 };
-        let left = if notch && placement == crate::notch_display::Placement::Left { -(radius * scale).round() as i32 } else { 0 };
-        let right = if notch && placement == crate::notch_display::Placement::Right { (radius * scale).round() as i32 } else { 0 };
-        let region = CreateRoundRectRgn(
-            left,
-            top,
-            (width * scale).ceil() as i32 + 1 + right,
-            (height * scale).ceil() as i32 + 1,
-            (radius * 2.0 * scale) as i32,
-            (radius * 2.0 * scale) as i32,
-        );
+        if region.is_invalid() {
+            return Err("Window region could not be created".into());
+        }
         // A successful SetWindowRgn transfers ownership to Windows.
         if SetWindowRgn(hwnd, Some(region), true) == 0 {
             let _ = DeleteObject(region.into());
@@ -257,6 +347,41 @@ pub fn configure(
 
 #[cfg(windows)]
 pub fn fullscreen(window: &WebviewWindow) -> bool {
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+    let Ok(own) = window.hwnd() else {
+        return false;
+    };
+    fullscreen_monitor(unsafe {
+        MonitorFromWindow(
+            windows::Win32::Foundation::HWND(own.0),
+            MONITOR_DEFAULTTONEAREST,
+        )
+    })
+}
+
+#[cfg(windows)]
+fn click_through_overlay(ex_style: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{WS_EX_LAYERED, WS_EX_TRANSPARENT};
+    let mask = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+    ex_style & mask == mask
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn fullscreen_detection_skips_only_click_through_layered_windows() {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let overlay = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+    assert!(click_through_overlay(overlay));
+    assert!(click_through_overlay(
+        overlay | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0
+    ));
+    assert!(!click_through_overlay(WS_EX_LAYERED.0 | WS_EX_TOPMOST.0));
+    assert!(!click_through_overlay(WS_EX_TRANSPARENT.0));
+    assert!(!click_through_overlay(0));
+}
+
+#[cfg(windows)]
+pub fn fullscreen_monitor(target: windows::Win32::Graphics::Gdi::HMONITOR) -> bool {
     use windows::Win32::{
         Foundation::RECT,
         Graphics::Gdi::{
@@ -266,10 +391,13 @@ pub fn fullscreen(window: &WebviewWindow) -> bool {
     };
     unsafe {
         use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-        let Ok(own) = window.hwnd() else { return false; };
-        let target = MonitorFromWindow(windows::Win32::Foundation::HWND(own.0), MONITOR_DEFAULTTONEAREST);
-        let mut target_info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(target, &mut target_info).as_bool() { return false; }
+        let mut target_info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(target, &mut target_info).as_bool() {
+            return false;
+        }
         let center_x = (target_info.rcMonitor.left + target_info.rcMonitor.right) / 2;
         let center_y = (target_info.rcMonitor.top + target_info.rcMonitor.bottom) / 2;
         let mut cursor = GetTopWindow(None).ok();
@@ -289,6 +417,10 @@ pub fn fullscreen(window: &WebviewWindow) -> bool {
             if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class.as_str()) { continue; }
             let mut rect = RECT::default();
             if GetWindowRect(hwnd, &mut rect).is_ok() && center_x >= rect.left && center_x < rect.right && center_y >= rect.top && center_y < rect.bottom {
+                // Cursor and annotation overlays can span the monitor. Check the app underneath.
+                if click_through_overlay(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32) {
+                    continue;
+                }
                 candidate = Some(hwnd);
                 break;
             }
@@ -556,8 +688,7 @@ pub fn status_bar_windows() -> Option<Vec<Frame>> {
     None
 }
 
-/// Opacity of a window as a whole, glass included. macOS only; Windows fades the page with CSS
-/// because its transparent WebView2 window is not a layered window. Must run on the main thread.
+/// Opacity of a window as a whole, glass included. macOS only. Must run on the main thread.
 #[cfg(target_os = "macos")]
 pub fn set_alpha_now(window: &WebviewWindow, alpha: f64) {
     if let Ok(raw) = window.ns_window() {
@@ -766,20 +897,58 @@ pub fn glass(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 #[cfg(windows)]
+fn disable_panel_transitions(hwnd: windows::Win32::Foundation::HWND) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let disabled = 1_i32;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            std::ptr::from_ref(&disabled).cast(),
+            std::mem::size_of_val(&disabled) as u32,
+        )
+    }
+}
+/// Whether the panel got the system Mica backdrop (Windows 11 22H2 and later); the page asks
+/// through `panel_backdrop` and only then lets its shell turn translucent.
+pub static PANEL_MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mica behind the panel, with the system's rounded corners (8px, matching the shell). Fails on
+/// Windows 10 and early Windows 11, which reject `DWMWA_SYSTEMBACKDROP_TYPE`; the panel then keeps
+/// its opaque shell.
+#[cfg(windows)]
+fn panel_mica(hwnd: windows::Win32::Foundation::HWND, dark: bool) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Dwm::{
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::UI::Controls::MARGINS;
+    unsafe {
+        let set = |attribute, value: i32| {
+            DwmSetWindowAttribute(hwnd, attribute, std::ptr::from_ref(&value).cast(), std::mem::size_of::<i32>() as u32)
+        };
+        set(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW.0)?;
+        let _ = set(DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(dark));
+        let _ = set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
+        DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 })
+    }
+}
+#[cfg(windows)]
 pub fn glass(window: &WebviewWindow) -> Result<(), String> {
-    use tauri::{utils::WindowEffect, window::EffectsBuilder};
-    // The default undecorated-window shadow adds a native white frame on Windows.
-    // Keep its hidden frame insets out of the custom rounded shell.
     window.set_shadow(false).map_err(|error| error.to_string())?;
-    // Acrylic is available on Windows 10/11. CSS retains an opaque fallback if the
-    // compositor cannot apply it (remote sessions and disabled transparency).
-    let _ = window.set_effects(
-        EffectsBuilder::new()
-            .effect(WindowEffect::Acrylic)
-            .color(tauri::window::Color(238, 240, 242, 160))
-            .build(),
-    );
-    Ok(())
+    if window.label() == "panel" {
+        if let Ok(hwnd) = window.hwnd() {
+            let hwnd = windows::Win32::Foundation::HWND(hwnd.0);
+            let _ = disable_panel_transitions(hwnd);
+            let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+            let mica = panel_mica(hwnd, dark).is_ok();
+            PANEL_MICA.store(mica, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    window
+        .as_ref()
+        .set_background_color(Some(tauri::window::Color(0, 0, 0, 0)))
+        .map_err(|error| error.to_string())
 }
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn glass(_window: &WebviewWindow) -> Result<(), String> {
@@ -826,7 +995,7 @@ pub fn display_details(window: &WebviewWindow) -> Result<Vec<DisplayDetails>, St
 pub fn display_details_stale() -> bool {
     DETAILS_STALE.get()
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn display_details_stale() -> bool {
     false
 }

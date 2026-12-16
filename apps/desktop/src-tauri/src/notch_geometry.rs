@@ -121,11 +121,15 @@ pub fn dock_layout(work: Frame, width: f64, height: f64, placement: &crate::notc
     use crate::notch_display::Placement;
     let x = match placement {
         Placement::Top => work.x + (work.width - width) / 2.0,
+        #[cfg(windows)]
+        Placement::Bottom => work.x + (work.width - width) / 2.0,
         Placement::Left => work.x,
         Placement::Right => work.x + work.width - width,
     };
     let y = match placement {
         Placement::Top => work.y,
+        #[cfg(windows)]
+        Placement::Bottom => work.y + work.height - height,
         _ => (work.y + work.height * 0.35).min(work.y + work.height - height),
     };
     (x.max(work.x).round() as i32, y.max(work.y).round() as i32)

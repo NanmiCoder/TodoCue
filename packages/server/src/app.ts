@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { ZodError, type ZodType } from "zod";
+import { z, ZodError, type ZodType } from "zod";
 import {
   API_PREFIX,
   CreatePeriodicReminderInput,
@@ -27,8 +27,18 @@ import {
   isTodoCueError,
   type DoctorReport,
   type RuntimeEvent,
+  ORIGIN_PATTERN,
 } from "@todocue/shared";
 import type { NotificationSink, Scheduler, TaskEngine } from "@todocue/engine";
+import { getFocusState, getReminderPolicy, isQuietTime } from "@todocue/engine";
+import { registerChecklists } from "./checklists.js";
+import { registerFocus } from "./focus.js";
+import { registerInbox } from "./inbox.js";
+import { registerPlanner } from "./planner.js";
+import { registerProtection } from "./protection.js";
+import { registerReminderPolicy } from "./reminderPolicy.js";
+import { registerToastActions } from "./toastActions.js";
+import { registerWorkflow } from "./workflow.js";
 import type { Logger } from "./logger.js";
 import { silentLogger } from "./logger.js";
 
@@ -43,11 +53,6 @@ export interface AppOptions {
   extraChecks?: () => Promise<DoctorReport["checks"]> | DoctorReport["checks"];
 }
 
-interface SseClient {
-  reply: FastifyReply;
-  id: number;
-}
-
 const EVENT_BUFFER = 500;
 /** Failed reminders newer than this are re-sent when notifications start working again. */
 const REQUEUE_WINDOW_MS = 24 * 3_600_000;
@@ -60,37 +65,38 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   // ---- recent event ring buffer for Last-Event-ID replay ----
   const recent: RuntimeEvent[] = [];
-  const sseClients = new Set<SseClient>();
-  let sseClientSeq = 0;
-  engine.onEvent((ev) => {
+  const sseClients = new Set<FastifyReply>();
+  let pingTimer: NodeJS.Timeout | null = null;
+  function removeClient(client: FastifyReply): void {
+    sseClients.delete(client);
+    if (!sseClients.size && pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  }
+  function broadcast(frame: string): void {
+    for (const client of sseClients) {
+      try {
+        client.raw.write(frame);
+      } catch {
+        removeClient(client);
+      }
+    }
+  }
+  const unsubscribe = engine.onEvent((ev) => {
     recent.push(ev);
     if (recent.length > EVENT_BUFFER) recent.shift();
-    const frame = formatSse(ev);
-    for (const c of sseClients) {
-      try {
-        c.reply.raw.write(frame);
-      } catch {
-        sseClients.delete(c);
-      }
-    }
+    if (sseClients.size) broadcast(formatSse(ev));
   });
-  const pingTimer = setInterval(() => {
-    for (const c of sseClients) {
-      try {
-        c.reply.raw.write(": ping\n\n");
-      } catch {
-        sseClients.delete(c);
-      }
-    }
-  }, 15_000);
-  pingTimer.unref?.();
   // Close hijacked SSE sockets before Fastify waits for active connections.
   // onClose is too late: a visible app would otherwise keep shutdown pending.
   app.addHook("preClose", async () => {
-    clearInterval(pingTimer);
-    for (const c of sseClients) {
+    unsubscribe();
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = null;
+    for (const client of sseClients) {
       try {
-        c.reply.raw.end();
+        client.raw.end();
       } catch {
         /* ignore */
       }
@@ -101,7 +107,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // ---- optional request log (TODOCUE_LOG_HTTP=1) ----
   if (process.env.TODOCUE_LOG_HTTP === "1") {
     app.addHook("onResponse", async (req, reply) => {
-      log.info(`${req.method} ${req.url} -> ${reply.statusCode} ${reply.elapsedTime.toFixed(1)}ms`);
+      log.info(`${req.method} ${req.url.split("?")[0]} -> ${reply.statusCode} ${reply.elapsedTime.toFixed(1)}ms`);
     });
   }
 
@@ -109,7 +115,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("onRequest", async (req, reply) => {
     if (req.url === `${API_PREFIX}/health` || req.url === "/") return;
     const header = req.headers.authorization ?? "";
-    const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : (req.query as { token?: string })?.token;
+    // Header only: a token in the URL would end up in logs and history.
+    const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
     if (!presented || !timingSafeEqualStr(presented, token)) {
       reply.code(401).send(new TodoCueError(ErrorCodes.UNAUTHORIZED, "missing or invalid token").toBody());
       return reply;
@@ -167,6 +174,40 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return payload;
   });
 
+  // ---- origin and activity (CLI / MCP writes) ----
+  /** `cli` or `mcp:<client>` from X-TodoCue-Origin; anything else (the desktop app) is unmarked. */
+  const originOf = (req: FastifyRequest): string | undefined => {
+    const value = headerString(req, "x-todocue-origin");
+    return value && ORIGIN_PATTERN.test(value) ? value : undefined;
+  };
+  const ACTIONS: [RegExp, string][] = [
+    [/^POST \/v1\/tasks$/, "create"], [/^POST \/v1\/series$/, "create_series"],
+    [/^PATCH \/v1\/tasks\/[^/]+$/, "update"], [/^DELETE \/v1\/tasks\/[^/]+$/, "delete"],
+    [/^POST \/v1\/tasks\/[^/]+\/(complete|reopen|cancel|skip|snooze)$/, "$1"],
+    [/^POST \/v1\/series\/[^/]+\/stop$/, "stop_series"],
+    [/^(POST|PATCH|DELETE) \/v1\/periodic-reminders.*$/, "periodic"],
+    [/^PATCH \/v1\/tasks\/[^/]+\/checklist$/, "checklist"],
+  ];
+  app.addHook("onSend", async (req, reply, payload) => {
+    const origin = originOf(req);
+    if (!origin || req.method === "GET" || reply.statusCode >= 300 || reply.getHeader("Idempotent-Replayed")) return payload;
+    const route = `${req.method} ${req.url.split("?")[0]}`;
+    const match = ACTIONS.find(([pattern]) => pattern.test(route));
+    if (!match) return payload;
+    let task: { id?: string; title?: string } | undefined;
+    try {
+      const body = typeof payload === "string" ? JSON.parse(payload) : undefined;
+      task = body?.task ?? body?.series ?? body?.tasks?.[0];
+    } catch { /* not JSON: record the action without a task */ }
+    try {
+      const taskId = task?.id ?? /\/v1\/tasks\/([^/?]+)/.exec(req.url)?.[1] ?? null;
+      let title = task?.title ?? null;
+      if (!title && taskId) try { title = engine.getTask(taskId).title; } catch { /* deleted or unknown */ }
+      engine.recordActivity({ origin, action: route.replace(match[0], match[1]), taskId, title });
+    } catch { /* the audit trail must never fail the write it describes */ }
+    return payload;
+  });
+
   const parse = <T>(schema: ZodType<T>, value: unknown): T => schema.parse(value ?? {});
   const idOf = (req: FastifyRequest): string => (req.params as { id: string }).id;
   const normalizeQuery = (q: unknown): Record<string, unknown> => {
@@ -180,16 +221,49 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   // ---- routes ----
   app.get("/", async () => ({ name: "todocue", runtimeVersion: RUNTIME_VERSION }));
+  registerReminderPolicy(app, opts);
+  registerFocus(app, opts);
+  registerPlanner(app, opts);
+  registerProtection(app, opts);
+  registerWorkflow(app, opts);
+  registerInbox(app, opts);
+  registerToastActions(app, opts);
+  registerChecklists(app, opts);
+
+  app.get(`${API_PREFIX}/desktop/state`, async () => {
+    const { home } = opts.doctorInfo();
+    const { privacy } = getReminderPolicy(home);
+    const focus = getFocusState(home);
+    const quiet = isQuietTime(home, engine.now()) || Boolean(focus && !focus.paused);
+    return {
+      privacy,
+      quiet,
+      unhandled: privacy || quiet ? [] : engine.unhandledReminders(),
+      focus: focus && {
+        title: privacy ? "" : focus.title,
+        remainingSeconds: focus.remainingSeconds,
+        autoPause: focus.autoPause,
+        paused: focus.paused,
+      },
+    };
+  });
   app.get(`${API_PREFIX}/health`, async () => ({ ok: true, runtimeVersion: RUNTIME_VERSION, pid: process.pid }));
   app.get(`${API_PREFIX}/context`, async () => engine.context());
 
   app.get(`${API_PREFIX}/tasks`, async (req) => ({ tasks: engine.listTasks(parse(ListTasksQuery, normalizeQuery(req.query))) }));
   app.post(`${API_PREFIX}/tasks`, { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply) => {
-    const res = engine.createTask(parse(CreateTaskInput, req.body));
+    const res = engine.createTask(parse(CreateTaskInput, req.body), { origin: originOf(req) });
     reply.code(201);
     return { task: res.task, series: res.series };
   });
   app.get(`${API_PREFIX}/board`, async () => engine.board());
+  app.get(`${API_PREFIX}/agent-review`, async () => ({ enabled: engine.agentReview() }));
+  app.put(`${API_PREFIX}/agent-review`, async (req) => ({ enabled: engine.setAgentReview(parse(z.object({ enabled: z.boolean() }), req.body).enabled) }));
+  app.post(`${API_PREFIX}/tasks/:id/accept`, async (req) => ({ task: engine.acceptTask(idOf(req)) }));
+  app.get(`${API_PREFIX}/activity`, async (req) => {
+    const limit = Number((req.query as { limit?: string }).limit ?? 200);
+    return { entries: engine.listActivity(Number.isFinite(limit) ? limit : 200) };
+  });
   app.post(`${API_PREFIX}/tasks/:id/move`, async req => engine.moveTask(idOf(req), parse(MoveTaskInput, req.body)));
   app.post(`${API_PREFIX}/ordering/reset`, async req => engine.resetOrder(parse(ResetOrderInput, req.body)));
   app.post(`${API_PREFIX}/ordering/undo`, async req => engine.undoOrder(parse(UndoOrderInput, req.body)));
@@ -230,7 +304,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get(`${API_PREFIX}/projects`, async () => ({ projects: engine.projects() }));
 
   app.post(`${API_PREFIX}/series`, async (req, reply) => {
-    const res = engine.createSeries(parse(CreateSeriesInput, req.body));
+    const res = engine.createSeries(parse(CreateSeriesInput, req.body), { origin: originOf(req) });
     reply.code(201);
     return res;
   });
@@ -269,9 +343,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const counts = engine.counts();
     const health = engine.reminderDiagnostics();
     const lastTickMs = opts.scheduler?.lastTickStartedAt ?? null;
-    // The scheduler ticks every few seconds; a long silence means it is stuck, not idle.
-    const sinceTickMs = lastTickMs === null ? 0 : engine.now().getTime() - lastTickMs;
-    const stalled = opts.scheduler !== undefined && lastTickMs !== null && sinceTickMs > 60_000;
+    const expectedTickMs = opts.scheduler?.nextTickAt ?? lastTickMs;
+    const lateByMs = expectedTickMs === null ? 0 : engine.now().getTime() - expectedTickMs;
+    const stalled = lateByMs > 60_000;
     const checks: DoctorReport["checks"] = [
       { name: "database", ok: true, level: "ok", detail: `${info.databasePath} (schema v${info.schemaVersion})` },
       {
@@ -286,7 +360,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         level: n.authorization === "authorized" || n.authorization === "provisional" ? "ok" : n.authorization === "denied" ? "error" : "warn",
         detail:
           n.authorization === "denied"
-            ? "notifications denied; macOS only prompts once per app, so enable TodoCueNotifier in System Settings > Notifications (or run `todocue doctor --open-notification-settings`). Tasks still work, reminders will not show"
+            ? n.detail === "DisabledByGroupPolicy" ? "Windows notifications are blocked by group policy; contact your administrator"
+              : n.detail === "DisabledByManifest" ? "Windows notifications are disabled by the app manifest; reinstall TodoCue"
+              : n.registered !== undefined || process.platform === "win32"
+                ? "notifications disabled in Windows; enable notifications for Windows and TodoCue under Settings > System > Notifications (or run `todocue doctor --open-notification-settings`)"
+                : "notifications denied; macOS only prompts once per app, so enable TodoCueNotifier in System Settings > Notifications (or run `todocue doctor --open-notification-settings`). Tasks still work, reminders will not show"
             : n.authorization === "notDetermined"
               ? "not requested yet; run `todocue doctor --request-notifications`"
               : `authorization: ${n.authorization}`,
@@ -312,7 +390,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         ok: !(health.overduePending > 0 || health.retrying > 0 || stalled),
         level: stalled ? "error" : health.overduePending > 0 || health.retrying > 0 ? "warn" : "ok",
         detail: stalled
-          ? `the scheduler has not run for ${Math.round(sinceTickMs / 1000)}s; reminders are not being delivered`
+          ? `the scheduler is ${Math.round(lateByMs / 1000)}s overdue; reminders are not being delivered`
           : health.retrying > 0 || health.overduePending > 0
             ? `${health.overduePending} reminder(s) overdue, ${health.retrying} being retried${health.lastError ? `; last error: ${health.lastError.message}` : ""}`
             : "reminders are being delivered",
@@ -377,6 +455,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         id: `todocue-test-${Date.now()}`,
         title: body.title ?? "TodoCue 测试通知",
         body: body.body ?? "看到这条通知，说明提醒可以正常显示。",
+        english: {
+          title: body.title ?? "TodoCue test notification",
+          body: body.body ?? "If you can see this message, notifications are working.",
+        },
         thread: "todocue.test",
       });
       return { ok: true, channel };
@@ -395,7 +477,6 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     });
     reply.raw.write(`retry: 2000\n: connected\n\n`);
     const lastId = headerString(req, "last-event-id");
-    const client: SseClient = { reply, id: ++sseClientSeq };
     if (lastId && /^\d+$/.test(lastId)) {
       const since = Number.parseInt(lastId, 10);
       for (const ev of recent) if (ev.seq > since) reply.raw.write(formatSse(ev));
@@ -404,8 +485,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     reply.raw.write(
       formatSse({ seq: 0, type: "runtime.started", at: new Date().toISOString(), id: String(process.pid) }, false),
     );
-    sseClients.add(client);
-    req.raw.on("close", () => sseClients.delete(client));
+    sseClients.add(reply);
+    reply.raw.once("close", () => removeClient(reply));
+    if (!pingTimer) {
+      pingTimer = setInterval(() => broadcast(": ping\n\n"), 15_000);
+      pingTimer.unref?.();
+    }
     // Hijack the reply: Fastify must not end the response.
     reply.hijack();
   });

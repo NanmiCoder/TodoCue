@@ -9,6 +9,7 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { startRuntime, TodoCueClient } from '../packages/server/dist/index.js';
+import { CreateTaskInput, UpdateTaskInput } from '../packages/shared/dist/index.js';
 import { MemoryNotifier } from '../packages/engine/dist/index.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -70,7 +71,15 @@ try {
   });
   await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'todocue-smoke', version: '1.0.0' } });
   mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-  const tools = (await rpc('tools/list', {})).tools.map((tool) => tool.name);
+  const definitions = (await rpc('tools/list', {})).tools;
+  const tools = definitions.map((tool) => tool.name);
+  const fields = await fs.readFile(path.join(root, 'skills/todocue/references/task-fields.md'), 'utf8');
+  for (const [name, schema, extra] of [['todocue_create_task', CreateTaskInput, 'idempotencyKey'], ['todocue_update_task', UpdateTaskInput, 'id']]) {
+    const input = definitions.find((tool) => tool.name === name).inputSchema;
+    assert.deepEqual(Object.keys(input.properties).sort(), [...Object.keys(schema.shape), extra].sort());
+    for (const key of Object.keys(schema.shape)) assert(fields.includes('`' + key + '`'), 'missing skill field: ' + key);
+  }
+  console.log('PASS task skill field reference and MCP input schemas match create and edit');
   for (const name of ['add', 'list', 'get', 'remove']) assert(tools.includes(`todocue_${name}_attachment${['add', 'list'].includes(name) ? 's' : ''}`));
   const call = async (name, args) => {
     const result = await rpc('tools/call', { name, arguments: args });
@@ -89,6 +98,20 @@ try {
   await call('todocue_remove_attachment', { id: mcpId, attachmentId: added.task.attachments[1].id, expectedVersion: 2 });
   assert.equal(resultData(await call('todocue_list_attachments', { id: mcpId })).attachments.length, 2);
   console.log('PASS MCP initialize, discover, create, multi-file upload, retry, image read and remove');
+
+  const when = new Date(Date.now() + 86_400_000).toISOString();
+  const updated = (await cli('edit', created.task.id, '--title', '更新附件和优先级', '--priority', 'high', '--estimate', '25',
+    '--remind', when, '--remove-attachment', created.task.attachments[1].id, '--attach', second, '--expect', String(created.task.version))).task;
+  assert.equal(updated.priority, 'high'); assert.equal(updated.reminderAt, when);
+  assert.equal(updated.estimateMinutes, 25); assert.equal(updated.attachments.length, 2);
+  assert(!updated.attachments.some(file => file.id === created.task.attachments[1].id));
+  const normal = resultData(await call('todocue_update_task', { id: updated.id, priority: 'none', expectedVersion: updated.version })).task;
+  assert.equal(normal.priority, 'none'); assert.equal(normal.reminderAt, when);
+  await assert.rejects(cli('edit', updated.id, '--clear-estimate', '--expect', String(updated.version)));
+  const cleared = (await cli('edit', updated.id, '--clear-estimate', '--expect', String(normal.version))).task;
+  assert.equal(cleared.estimateMinutes, null); assert.equal(cleared.reminderAt, when);
+  assert.equal(cleared.scheduledDate, created.task.scheduledDate);
+  console.log('PASS CLI and MCP priority changes, reminder, attachment replacement, version guard and estimate clearing');
 
   const taskCount = (await client.listTasks()).tasks.length;
   const periodicCli = (await cli('periodic', 'add', 'CLI 活动提醒', '--every', '30m', '--idempotency-key', 'periodic-cli')).reminder;

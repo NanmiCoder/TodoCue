@@ -31,6 +31,12 @@ export function spring(response: number, damping: number) {
     damping: 2 * damping * frequency,
   };
 }
+/** The CSS side of the same motion system, declared in style.css :root (kept equal by a test). */
+export const cssMotion = {
+  "--dur-snap": "0.16s",
+  "--dur-settle": "0.28s",
+  "--ease-out": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+} as const;
 export const motionTokens = {
   snap: spring(0.26, 0.82),
   settle: spring(0.42, 0.84),

@@ -20,6 +20,7 @@ import { chord, isSubmitChord } from "./platform.js";
 import { motionTokens } from "./tokens.js";
 import { isCompositionKey } from "./quickAdd.js";
 import { useTextAreaSize } from "./useTextAreaSize.js";
+import { translate } from "./i18n.js";
 import { AttachmentGallery, AttachmentPreview, type FilePreview } from "./Attachments.js";
 
 export function Composer({
@@ -847,10 +848,10 @@ function TimeField({
             onMode(event.target.value as TaskDraft["scheduledMode"])
           }
         >
-          <option value="none">{language === "en" ? "None" : "不设置"}</option>
-          <option value="date">{language === "en" ? "Date" : "全天"}</option>
+          <option value="none">{translate(language)("scheduleNone")}</option>
+          <option value="date">{translate(language)("scheduleDate")}</option>
           <option value="time">
-            {language === "en" ? "Date and time" : "具体时间"}
+            {translate(language)("scheduleDateTime")}
           </option>
         </select>
       </label>

@@ -139,6 +139,22 @@ export function instantLabel(instant: string, timezone: string, language: string
   }).format(new Date(`${day}T12:00:00Z`));
   return `${label} ${time}`;
 }
+/**
+ * A task's zone the way people say it ("北美太平洋时间 · GMT-8", "Pacific Time · GMT-8"), or null when
+ * it is the zone this computer is already in. Falls back to the IANA id if the platform cannot name it.
+ */
+export function zoneLabel(timezone: string, language: string, at: Date = new Date(), local?: string): string | null {
+  const here = local ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (timezone === here) return null;
+  try {
+    const part = (style: "longGeneric" | "shortOffset") => new Intl.DateTimeFormat(language, { timeZone: timezone, timeZoneName: style })
+      .formatToParts(at).find((item) => item.type === "timeZoneName")?.value;
+    const name = part("longGeneric"), offset = part("shortOffset");
+    return name && offset ? `${name} · ${offset}` : timezone;
+  } catch {
+    return timezone;
+  }
+}
 /** "每日" / "每周 一、三" — weekly rules name their weekdays. */
 export function ruleLabel(rule: Series["rule"], language: string): string {
   const en = language === "en";
@@ -147,69 +163,86 @@ export function ruleLabel(rule: Series["rule"], language: string): string {
   const days = [...rule.weekdays].sort((a, b) => a - b).map((day) => names[day - 1]).filter(Boolean);
   return `${en ? "Weekly" : "每周"} ${days.join(en ? ", " : "、")}`;
 }
-export function reschedule(task: Task, date: string): UpdateTaskInput {
-  if (!task.scheduledAt)
-    return {
-      expectedVersion: task.version,
-      scheduledDate: date,
-      scheduledAt: null,
-    };
-  const time = DateTime.fromISO(task.scheduledAt).setZone(task.timezone).toFormat("HH:mm:ss.SSS");
-  // Resolve once, in the task's zone; confirmation and the write use this same instant.
-  const instant = DateTime.fromISO(`${date}T${time}`, { zone: task.timezone }).toUTC().toISO();
-  if (!instant) throw new Error("Invalid planned date");
+export type RescheduleMode = "plan" | "reminder" | "all";
+
+function checkedDay(date: string, zone: string): string {
+  if (!DATE_PATTERN.test(date) || DateTime.fromISO(date, { zone }).toISODate() !== date)
+    throw new Error("Invalid planned date or timezone");
+  return date;
+}
+
+function moveInstant(value: string, date: string, zone: string) {
+  const original = DateTime.fromISO(value, { zone });
+  if (!original.isValid) throw new Error("Invalid task time");
+  if (original.toISODate() === date) return { instant: value, adjusted: false };
+  const clock = original.toFormat("HH:mm:ss.SSS");
+  const moved = DateTime.fromISO(`${date}T${clock}`, { zone });
+  if (!moved.isValid || moved.toISODate() !== date) throw new Error("Invalid local date");
+  const offsets = moved.getPossibleOffsets();
+  const first = offsets.reduce((earliest, candidate) => candidate < earliest ? candidate : earliest);
   return {
-    expectedVersion: task.version,
-    scheduledAt: instant,
-    scheduledDate: null,
-    timezone: task.timezone,
+    instant: first.toUTC().toISO()!,
+    adjusted: offsets.length > 1 || first.toFormat("HH:mm:ss.SSS") !== clock,
   };
 }
-/**
- * "Move to tomorrow" from a task's menu, ported from the native client's
- * `TaskRescheduling.tomorrow`. Unlike `reschedule` (the calendar's drag semantics, which leave
- * the deadline alone), this also moves a deadline that falls before tomorrow, so an overdue or
- * due-today task actually leaves Today. Future deadlines are kept. Times of day are preserved
- * and resolved once, in the task's own zone.
- */
-export function rescheduleToTomorrow(task: Task, today: string): UpdateTaskInput {
-  const tomorrow = shiftDate(today, 1);
+
+export function previewReschedule(task: Task, date: string, mode: RescheduleMode, now = Date.now()) {
   const zone = task.timezone;
-  const moved = (value: string): string => {
-    const time = DateTime.fromISO(value).setZone(zone).toFormat("HH:mm:ss.SSS");
-    const instant = DateTime.fromISO(`${tomorrow}T${time}`, { zone }).toUTC().toISO();
-    if (!instant) throw new Error("Invalid planned date");
-    return instant;
+  checkedDay(date, zone);
+  const dayOf = (value: string) => dateOf(value, zone);
+  const anchor = planDate(task) ?? (task.reminderAt ? dayOf(task.reminderAt) : date);
+  const days = DateTime.fromISO(date, { zone: "utc" }).diff(DateTime.fromISO(anchor, { zone: "utc" }), "days").days;
+  let adjustedTime = false;
+  let expiredReminder = false;
+  const shiftInstant = (value: string) => {
+    const moved = moveInstant(value, shiftDate(dayOf(value), days), zone);
+    adjustedTime ||= moved.adjusted;
+    return moved.instant;
   };
-  const patch: UpdateTaskInput = { expectedVersion: task.version };
-  if (task.scheduledAt) {
-    patch.scheduledAt = moved(task.scheduledAt);
-    patch.scheduledDate = null;
-    patch.timezone = zone;
-  } else {
-    patch.scheduledDate = tomorrow;
-    patch.scheduledAt = null;
+  const patch: UpdateTaskInput = {
+    expectedVersion: task.version,
+    scheduledDate: task.scheduledAt ? null : date,
+    scheduledAt: task.scheduledAt ? shiftInstant(task.scheduledAt) : null,
+  };
+  if (days && mode !== "plan" && task.reminderAt) {
+    const reminder = shiftInstant(task.reminderAt);
+    expiredReminder = Date.parse(reminder) <= now;
+    patch.reminderAt = expiredReminder ? null : reminder;
   }
-  const tomorrowStart = DateTime.fromISO(tomorrow, { zone }).toMillis();
-  if (task.dueAt) {
-    if (Date.parse(task.dueAt) < tomorrowStart) {
-      patch.dueAt = moved(task.dueAt);
-      patch.dueDate = null;
-      patch.timezone = zone;
-    }
-  } else if (task.dueDate && task.dueDate < tomorrow) {
-    patch.dueDate = tomorrow;
-    patch.dueAt = null;
+  if (days && mode === "all" && (task.dueDate || task.dueAt)) {
+    patch.dueAt = task.dueAt ? shiftInstant(task.dueAt) : null;
+    patch.dueDate = task.dueDate ? checkedDay(shiftDate(task.dueDate, days), zone) : null;
+  }
+  if (patch.scheduledAt || patch.dueAt || patch.reminderAt) patch.timezone = zone;
+  const dueAt = patch.dueAt === undefined ? task.dueAt : patch.dueAt;
+  const dueDay = dueAt ? dayOf(dueAt) : patch.dueDate ?? task.dueDate;
+  const afterDeadline = (day: string, instant?: string | null) => !!dueDay && (
+    day > dueDay || (day === dueDay && !!instant && !!dueAt && Date.parse(instant) > Date.parse(dueAt))
+  );
+  const pastDeadline = afterDeadline(date, patch.scheduledAt);
+  const reminderPastDeadline = !!patch.reminderAt && afterDeadline(dayOf(patch.reminderAt), patch.reminderAt);
+  return { patch, pastDeadline, reminderPastDeadline, expiredReminder, adjustedTime };
+}
+
+export function reschedule(task: Task, date: string, mode: RescheduleMode = "plan", now = Date.now()): UpdateTaskInput {
+  return previewReschedule(task, date, mode, now).patch;
+}
+
+export function rescheduleToTomorrow(task: Task, today: string, mode?: RescheduleMode): UpdateTaskInput {
+  const tomorrow = shiftDate(checkedDay(today, "UTC"), 1);
+  const patch = reschedule(task, tomorrow, mode);
+  if (mode) return patch;
+  const dueDay = task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null);
+  if (dueDay && dueDay < tomorrow) {
+    patch.dueDate = task.dueAt ? null : tomorrow;
+    patch.dueAt = task.dueAt ? moveInstant(task.dueAt, tomorrow, task.timezone).instant : null;
+    if (patch.dueAt) patch.timezone = task.timezone;
   }
   return patch;
 }
 
-export function landsAfterDeadline(task: Task, date: string): boolean {
-  const day = task.dueDate ?? (task.dueAt ? dateOf(task.dueAt, task.timezone) : null);
-  if (!day) return false;
-  if (date > day) return true;
-  const moved = reschedule(task, date).scheduledAt;
-  return !!(moved && task.dueAt && Date.parse(moved) > Date.parse(task.dueAt));
+export function landsAfterDeadline(task: Task, date: string, mode: RescheduleMode = "plan"): boolean {
+  return previewReschedule(task, date, mode).pastDeadline;
 }
 export function ghostDates(
   series: Series,
@@ -238,8 +271,9 @@ export function ghostDates(
   return output;
 }
 
-/** What “undo” puts back after a reschedule: the plan, plus a deadline only if it was moved too. */
-export function rescheduleUndo(before: Task, after: Task): Extract<UndoAction, { kind: "reschedule" }> {
+export type RescheduleUndo = Extract<UndoAction, { kind: "reschedule" }>;
+
+export function rescheduleUndo(before: Task, after: Task): RescheduleUndo {
   const dueMoved = before.dueDate !== after.dueDate || before.dueAt !== after.dueAt;
   return {
     kind: "reschedule",
@@ -248,6 +282,23 @@ export function rescheduleUndo(before: Task, after: Task): Extract<UndoAction, {
     scheduledAt: before.scheduledAt,
     timezone: before.timezone,
     ...(dueMoved ? { dueDate: before.dueDate, dueAt: before.dueAt } : {}),
+    ...(before.reminderAt !== after.reminderAt ? { reminderAt: before.reminderAt } : {}),
     expectedVersion: after.version,
   };
+}
+
+export function rescheduleUndoPatch(action: RescheduleUndo, now = Date.now()): UpdateTaskInput {
+  const patch: UpdateTaskInput = {
+    expectedVersion: action.expectedVersion,
+    scheduledDate: action.scheduledDate,
+    scheduledAt: action.scheduledAt,
+  };
+  if (action.dueDate !== undefined) {
+    patch.dueDate = action.dueDate;
+    patch.dueAt = action.dueAt;
+  }
+  if (action.reminderAt !== undefined)
+    patch.reminderAt = action.reminderAt && Date.parse(action.reminderAt) > now ? action.reminderAt : null;
+  if (patch.scheduledAt || patch.dueAt || patch.reminderAt) patch.timezone = action.timezone;
+  return patch;
 }

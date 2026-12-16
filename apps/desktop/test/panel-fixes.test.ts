@@ -66,6 +66,17 @@ describe("undo shortcut reads the panel as it is when the key is pressed", () =>
     expect(shortcutFor({ ...key({ key: "z", metaKey: true }), target: { tagName: "INPUT" } as unknown as EventTarget }, state(), "macos")).toBeNull();
   });
 
+  it("changes the toolbox shortcut without losing the calendar or intercepting confirmations", () => {
+    const command = (letter: string, patch: Partial<ShortcutState> = {}, shiftKey = false) =>
+      shortcutFor(key({ key: letter, ctrlKey: true, shiftKey }), state(patch), "windows")?.intent.kind;
+    expect(command("k")).toBe("tools");
+    expect(command("k", { commandKey: "l" })).toBeUndefined();
+    expect(command("K", { commandKey: "l" }, true)).toBe("toggleCalendar");
+    expect(command("l", { commandKey: "l" })).toBe("tools");
+    expect(command("j", { commandKey: "j", pendingMove: true })).toBeUndefined();
+    expect(command("j", { commandKey: "j", pendingDelete: true })).toBeUndefined();
+  });
+
   it("macOS takes only the command key and Windows only control", () => {
     expect(shortcutFor(key({ key: "z", ctrlKey: true }), state(), "macos")).toBeNull();
     expect(shortcutFor(key({ key: "z", metaKey: true }), state(), "windows")).toBeNull();

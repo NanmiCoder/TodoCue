@@ -1,89 +1,75 @@
 import { useReducedMotion } from "./useReducedMotion.js";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useIsPresent,
-} from "motion/react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import type { CreateTaskInput, RuntimeEvent, Task, UpdateTaskInput } from "@todocue/shared";
-import { TodoCueError } from "@todocue/shared";
+import type { RuntimeEvent, Task } from "@todocue/shared";
 import {
   client,
-  exportJson,
-  quitApp,
   hidePanel,
   focusPanel,
   loadSettings,
   native,
   onPanelRevealed,
   saveSettings,
-  startDrag,
   type DesktopSettings,
   defaults,
 } from "./bridge.js";
-import { translate } from "./i18n.js";
+import { phrases, translate } from "./i18n.js";
 import { failureOf, isNotFound } from "./errors.js";
-import { chord, platform } from "./platform.js";
-import { moveMessage, type UndoAction } from "./toast.js";
-import { createShortcutHandler, type ShortcutIntent, type ShortcutState } from "./shortcuts.js";
+import { platform } from "./platform.js";
+import { localInstant } from "./timeline.js";
+import { TriageDeck } from "./TriageDeck.js";
+import { AgentReview } from "./AgentReview.js";
+import { KeyCard } from "./KeyCard.js";
+import { DayClear } from "./DayClear.js";
+import { Welcome, welcomeDue } from "./Welcome.js";
+import { dropTask, fileBase64 } from "./dropIn.js";
+import { keysBelongElsewhere, listKey, ROW_SELECTOR, stepFocus } from "./listKeys.js";
+import { leftovers, markTriaged, moveTo, overdueTasks, triageDue, triageTarget, type TriageChoice } from "./triage.js";
+import type { UndoAction } from "./toast.js";
 import { afterTaskDeleted, removeTolerantly } from "./deletion.js";
 import { latestTask as latestOf } from "./taskLookup.js";
 import { returnFocusTarget } from "./menuModel.js";
 import { useToasts } from "./useToasts.js";
-import { EmptyState, emptyCopy, NotFoundPage, NotificationStrip, OfflineBanner } from "./states.js";
+import { NotFoundPage, NotificationBadge } from "./states.js";
 import { useNotificationHealth } from "./useNotificationHealth.js";
-import { SettingsPage } from "./SettingsPage.js";
-import { Gauge, Mark, Numeral, TaskRow } from "./components.js";
-import { Composer } from "./Composer.js";
-import { menuTriggers, useContextMenu, type MenuAnchor } from "./ContextMenu.js";
-import { deleteConfirmText, delegateCommands, taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
+import { isTool, PageBoundary, Toolbox } from "./Toolbox.js";
+import { needsPanelFocus, panelVisibility, watchPanelBlur, type PanelRoute as Route } from "./panelVisibility.js";
+import { isSmartCapture } from "./captureParser.js";
+import { RescheduleDialog } from "./RescheduleDialog.js";
+import { useContextMenu, type MenuAnchor } from "./ContextMenu.js";
+import { delegateCommands, taskMenuItems, type TaskMenuCommands } from "./taskMenu.js";
 import { taskCommands } from "./taskCommands.js";
 import { Detail } from "./Detail.js";
 import { afterSave, composerDraft, newDraft, type TaskDraft } from "./drafts.js";
 import { Icon } from "./icons.js";
-import { TaskMetadata } from "./metadata.js";
-import {
-  CalendarPage,
-  CompletedPage,
-  PeriodicPage,
-  PeriodicForm,
-  type CalendarState,
-  newPeriodicDraft,
-  type PeriodicDraft,
-} from "./pages.js";
-import { projectGroups, useTaskDrag } from "./drag.js";
-import { dayLabel, planDate, reschedule, rescheduleUndo, shiftDate } from "./dates.js";
+import { EdgePreviewButton } from "./EdgePreviewButton.js";
+import { quickPlan } from "./WindowsHome.js";
+import type { CalendarState } from "./pages.js";
+import { newPeriodicDraft, type PeriodicDraft } from "./periodicDraft.js";
+import { rescheduleUndo, shiftDate } from "./dates.js";
 import type { PeriodicReminder } from "@todocue/shared";
-import { motionTokens, spring } from "./tokens.js";
-import { HeaderSwap, TabSwap, VerticalSwap, tabDirection, useReveal, watchReveal } from "./motionKit.js";
+import { tabDirection, useReveal, watchReveal } from "./motionKit.js";
 import { useRuntime } from "./useRuntime.js";
 import { ResizeEdge } from "./ResizeEdge.js";
-import { isCompositionKey, QuickAddRequest } from "./quickAdd.js";
+import { Composer } from "./Composer.js";
+import { LOCAL_TARGETS, usePanelTargets, type PanelTarget } from "./PanelTargets.js";
+import { usePanelShortcuts } from "./PanelShortcuts.js";
+import { DragCard, usePanelDrag } from "./PanelDrag.js";
+import { DeleteConfirmation, PastDeadlineConfirmation } from "./PanelDialogs.js";
+import { PanelHeader, PanelHeaderMenu } from "./PanelHeader.js";
+import { PanelQuickAdd, useQuickAdd } from "./PanelQuickAdd.js";
+import { PanelNext, PanelTaskList, type RowActions } from "./PanelTaskList.js";
+import { panelGroups } from "./PanelGroups.js";
+import { PanelToast } from "./PanelToast.js";
+import { RouteSurface } from "./PanelRouteSurface.js";
 
-/** Where the host or the tray asks the panel to go. */
-type TargetKind =
-  | "task"
-  | "task_edit"
-  | "task_delete"
-  | "periodic"
-  | "open"
-  | "new_task"
-  | "new_periodic"
-  | "periodic_list"
-  | "settings";
-const LOCAL_TARGETS: TargetKind[] = ["new_task", "new_periodic", "periodic_list", "settings"];
-
-type Route =
-  | "list"
-  | "form"
-  | "settings"
-  | "detail"
-  | "calendar"
-  | "completed"
-  | "periodic"
-  | "periodicForm";
+const SettingsPage = lazy(() => import("./SettingsPage.js").then(module => ({ default: module.SettingsPage })));
+const CalendarPage = lazy(() => import("./pages.js").then(module => ({ default: module.CalendarPage })));
+const CompletedPage = lazy(() => import("./pages.js").then(module => ({ default: module.CompletedPage })));
+const PeriodicPage = lazy(() => import("./pages.js").then(module => ({ default: module.PeriodicPage })));
+const PeriodicForm = lazy(() => import("./pages.js").then(module => ({ default: module.PeriodicForm })));
 
 export function Panel() {
   const {
@@ -103,10 +89,7 @@ export function Panel() {
   const history = useRef<
     { route: Route; task?: Task; periodic?: PeriodicReminder }[]
   >([]);
-  const [pendingTarget, setPendingTarget] = useState<{
-    kind: TargetKind;
-    id?: string;
-  } | null>(null);
+  const [pendingTarget, setPendingTarget] = useState<PanelTarget | null>(null);
   const [formSession, setFormSession] = useState("");
   const activePage = useRef({ route, session: formSession });
   activePage.current = { route, session: formSession };
@@ -117,7 +100,6 @@ export function Panel() {
     collapsed: false,
   });
   const [completedQuery, setCompletedQuery] = useState("");
-  const [moving, setMoving] = useState(false);
   const listScroll = useRef<HTMLDivElement>(null);
   const [retrying, setRetrying] = useState(false);
   const [periodicDraft, setPeriodicDraft] = useState<PeriodicDraft>(() =>
@@ -131,9 +113,57 @@ export function Panel() {
   const [search, setSearch] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [panelPinned, setPanelPinned] = useState(false);
-  const [quickFocused, setQuickFocused] = useState(false);
   const [completedExpanded, setCompletedExpanded] = useState(false);
-  const [quick, setQuick] = useState("");
+  /** The card-by-card cleanup, and a counter that re-reads the "already triaged today" mark. */
+  const [triage, setTriage] = useState<{ kind: "morning" | "overdue"; tasks: Task[] } | null>(null);
+  const [, setTriageMark] = useState(0);
+  const [keyCard, setKeyCard] = useState(false);
+  /** Shown once when the last open task of today is completed from this panel. */
+  const [dayClear, setDayClear] = useState(false);
+  const [, setWelcomeMark] = useState(0);
+  /** Something from outside (files, a link, text) is being dragged over the list. */
+  const [dropping, setDropping] = useState(false);
+  const takesDrop = (event: ReactDragEvent) => route === "list" && connection.online &&
+    [...event.dataTransfer.types].some((type) => type === "Files" || type === "text/uri-list" || type === "text/plain");
+  const acceptDrop = async (event: ReactDragEvent) => {
+    const today = boardRef.current?.context.today;
+    if (!today) return;
+    const files = await Promise.all([...event.dataTransfer.files].map(async (file) => ({
+      name: file.name, type: file.type, size: file.size, dataBase64: file.size <= 10 * 1024 * 1024 ? await fileBase64(file) : undefined,
+    })));
+    const dropped = dropTask({ files, uri: event.dataTransfer.getData("text/uri-list"), text: event.dataTransfer.getData("text/plain") }, today, settings.language);
+    if (!dropped) return;
+    if (dropped.kind === "problem") notify({ message: dropped.message, kind: "error" });
+    else if (dropped.kind === "lines") beginCapture(dropped.text, false);
+    else void run(async () => {
+      const { task } = await client.createTask(dropped.input);
+      notify({ message: phrases(settings.language).addedTask(task.title) });
+    });
+  };
+  const remainingToday = useRef<number | null>(null);
+  const [todayLayout, setTodayLayout] = useState<"list" | "timeline">(() =>
+    localStorage.getItem("todocue.todayLayout") === "timeline" ? "timeline" : "list");
+  const chooseTodayLayout = (layout: "list" | "timeline") => {
+    setTodayLayout(layout);
+    localStorage.setItem("todocue.todayLayout", layout);
+  };
+  /** The timeline's drop: plan the task at that minute today, with undo back to its old plan. */
+  const scheduleAt = (task: Task, minutes: number) => run(async () => {
+    const today = boardRef.current?.context.today;
+    if (!today) return;
+    const { task: after } = await client.updateTask(task.id, {
+      expectedVersion: task.version,
+      scheduledDate: null,
+      scheduledAt: localInstant(today, minutes),
+    });
+    const time = localInstant(today, minutes).slice(11);
+    notify({
+      message: phrases(settings.language).plannedFor(time),
+      undo: rescheduleUndo(task, after),
+    });
+  });
+  const [captureSeed, setCaptureSeed] = useState({ text: "", quick: false });
+  const [pendingReschedule, setPendingReschedule] = useState<{ task: Task; date: string; locked?: boolean } | null>(null);
   const [selected, setSelected] = useState<Task | undefined>();
   const [draft, setDraft] = useState<TaskDraft>(() => newDraft());
   const [finishing, setFinishing] = useState<Set<string>>(new Set());
@@ -159,17 +189,10 @@ export function Panel() {
   const refreshHealth = health.refresh;
   useEffect(() => { if (route === "list") void refreshHealth(); }, [route, refreshHealth]);
   const drafts = useRef(new Map<string, TaskDraft>());
-  const quickRequest = useRef(new QuickAddRequest());
-  const quickFocusRevision = useRef(0);
-  const quickInput = useRef<HTMLInputElement>(null);
-  const pendingQuickFocus = useRef(false);
-  const [quickFocusTick, setQuickFocusTick] = useState(0);
-  useLayoutEffect(() => {
-    if (!pendingQuickFocus.current) return;
-    pendingQuickFocus.current = false;
-    if (route === "list" && !quickInput.current?.closest("[inert]")) quickInput.current?.focus();
-  }, [route, quickFocusTick]);
+  const quickAdd = useQuickAdd(route);
+  const quick = quickAdd.text;
   const t = translate(settings.language);
+  const p = phrases(settings.language);
   const reduced = useReducedMotion();
   const [revealTick, setRevealTick] = useState(0);
   useEffect(() => watchReveal(() => setRevealTick((tick) => tick + 1), onPanelRevealed), []);
@@ -206,105 +229,52 @@ export function Panel() {
       dispose?.();
     };
   }, []);
-  const taskDrag = useTaskDrag({
+  const { taskDrag, moving, pendingMove, setPendingMove, announceMove } = usePanelDrag({
     board: liveBoard,
     view,
     disabled:
       !connection.online || saving || !!search.trim() || route !== "list",
+    language: settings.language,
     onError: setError,
-    commit: async (id, input) => {
-      setMoving(true);
-      try {
-        const result = await client.moveTask(id, input, {
-          idempotencyKey: crypto.randomUUID(),
-        });
-        announceMove(input, result.undoToken);
-      } catch (error) {
-        if (
-          (error as { code?: string }).code === "DEADLINE_CONFIRMATION_REQUIRED"
-        ) {
-          setPendingMove({
-            id,
-            input,
-            title: liveBoard?.all.find((task) => task.id === id)?.title ?? "",
-          });
-          return;
-        }
-        throw error;
-      } finally {
-        setMoving(false);
-      }
-      await refresh();
-      await new Promise((resolve) => setTimeout(resolve, 220));
-    },
+    notify,
+    refresh,
+    onReschedule: setPendingReschedule,
   });
-  const [pendingMove, setPendingMove] = useState<{
-    id: string;
-    input: import("@todocue/shared").MoveTaskInput;
-    title: string;
-  } | null>(null);
-  function announceMove(
-    input: import("@todocue/shared").MoveTaskInput,
-    token?: string | null,
-  ) {
-    notify({
-      message: moveMessage(
-        input,
-        settings.language,
-        dayLabel(input.targetGroup, settings.language, liveBoard?.context.today),
-      ),
-      undo: token ? { kind: "order", token } : undefined,
+  const { autoHide, releasable } = panelVisibility({
+    route,
+    view,
+    pinned: panelPinned,
+    busy: !!(saving || moving || retrying || pendingTarget || taskDrag.drag || finishing.size),
+    hasInput: !!(search || quick || quickDate || drafts.current.size || periodicDrafts.current.size),
+    hasOverlay: !!(pendingMove || pendingReschedule || pendingDelete || conflict || menuOpen || contextMenu.isOpen || toast),
+  });
+  useEffect(() => {
+    if (native && platform === "windows") void invoke("panel_idle", { releasable }).catch(() => {});
+  }, [releasable]);
+  useLayoutEffect(() => {
+    if (!native || platform !== "windows" || !autoHide) return;
+    return watchPanelBlur(window, () => document.hasFocus(), () => {
+      void hidePanel("blur").catch(error => setError(String(error)));
     });
-  }
+  }, [autoHide]);
   const board = taskDrag.frozen ?? liveBoard;
   const boardRef = useRef(board);
   boardRef.current = board;
-  useEffect(() => {
-    const reveal = (id: string) => setPendingTarget({ kind: "task", id });
-    const handler = (event: Event) =>
-      reveal((event as CustomEvent<string>).detail);
-    window.addEventListener("todocue:reveal", handler);
-    const routeHandler = (event: Event) =>
-      setPendingTarget((event as CustomEvent).detail);
-    window.addEventListener("todocue:route", routeHandler);
-    let dispose: (() => void) | undefined,
-      stopped = false;
-    const revealRoute = (target: {
-      kind: TargetKind;
-      id?: string;
-    }) => setPendingTarget(target);
-    if (native)
-      void (async () => {
-        const stops = await Promise.all([
-          listen<string>("task:reveal", (event) => reveal(event.payload)),
-          listen<{
-            kind: TargetKind;
-            id?: string;
-          }>("route:reveal", (event) => revealRoute(event.payload)),
-        ]);
-        if (stopped) {
-          stops.forEach((stop) => stop());
-          return;
-        }
-        dispose = () => stops.forEach((stop) => stop());
-        const target = await invoke<{
-          kind: TargetKind;
-          id?: string;
-        } | null>("route_ready");
-        if (target && !stopped) revealRoute(target);
-      })().catch((error) => setError(String(error)));
-    return () => {
-      stopped = true;
-      dispose?.();
-      window.removeEventListener("todocue:reveal", handler);
-      window.removeEventListener("todocue:route", routeHandler);
-    };
-  }, []);
+  usePanelTargets(setPendingTarget, setError);
   useEffect(() => {
     if (!pendingTarget || (!connection.online && !LOCAL_TARGETS.includes(pendingTarget.kind))) return;
     let stopped = false;
     void (async () => {
-      if (pendingTarget.kind === "new_task") {
+      if (pendingTarget.kind === "capture") {
+        if (route === "capture") {
+          window.dispatchEvent(new CustomEvent("todocue:capture", { detail: pendingTarget.id ?? "" }));
+        } else {
+          beginCapture(pendingTarget.id ?? "");
+        }
+      } else if (pendingTarget.kind === "reschedule" && pendingTarget.id) {
+        const { task } = await client.getTask(pendingTarget.id);
+        if (!stopped) setPendingReschedule({ task, date: shiftDate(planToday, 1) });
+      } else if (pendingTarget.kind === "new_task") {
         edit(undefined, undefined, false, false);
       } else if (pendingTarget.kind === "new_periodic") {
         editPeriodic();
@@ -353,71 +323,36 @@ export function Panel() {
       stopped = true;
     };
   }, [pendingTarget, connection.online, eventRevision]);
-  // Window-level shortcuts. The listener is installed once and reads the panel's state when a key
-  // is pressed, so what it acts on is never the render it was installed in (a toast raised inside
-  // `run()` used to be undone against that render's `saving`, which was still true).
-  const shortcutState = useRef<Omit<ShortcutState, "toast">>(null!);
-  shortcutState.current = {
-    route,
-    menuOpen,
-    pendingDelete: !!pendingDelete,
-    pendingMove: !!pendingMove,
-    search,
-    panelPinned,
-    canWrite: connection.online && !saving && !taskDrag.drag,
-  };
-  const performShortcut = useRef<(intent: ShortcutIntent) => void>(() => {});
-  performShortcut.current = perform;
-  function perform(intent: ShortcutIntent) {
-    switch (intent.kind) {
-      case "closeMenu": setMenuOpen(false); break;
-      case "cancelDelete": closeDelete(); break;
-      case "cancelMove": setPendingMove(null); break;
-      case "back": back(); break;
-      case "clearSearch": setSearch(""); break;
-      case "hide": void hidePanel(); break;
-      case "toggleCalendar": navigate(route === "calendar" ? "list" : "calendar"); break;
-      case "undo": void undoAction(intent.action); break;
-      case "newTask": edit(); break;
-      case "focusSearch":
+  usePanelShortcuts(
+    {
+      commandKey: settings.commandKey,
+      route,
+      menuOpen,
+      pendingDelete: !!pendingDelete,
+      pendingMove: !!pendingMove,
+      search,
+      panelPinned,
+      canWrite: connection.online && !saving && !taskDrag.drag,
+    },
+    toastState,
+    {
+      route,
+      navigate,
+      closeMenu: () => setMenuOpen(false),
+      closeDelete,
+      cancelMove: () => setPendingMove(null),
+      back,
+      clearSearch: () => setSearch(""),
+      undo: (action) => void undoAction(action),
+      newTask: () => edit(),
+      focusQuickAdd: () => {
         void focusPanel().catch((error) => setError(String(error)));
-        pendingQuickFocus.current = true;
-        setQuickFocusTick((value) => value + 1);
+        quickAdd.requestFocus();
         if (route !== "list") navigate("list");
-        break;
-      case "refresh": void refresh(); break;
-      case "settings": navigate("settings"); break;
-      case "quit": void quitApp(); break;
-    }
-  }
-  useEffect(() => {
-    const handle = createShortcutHandler(
-      () => ({ ...shortcutState.current, toast: toastState.current }),
-      (intent) => performShortcut.current(intent),
-    );
-    const handler = (event: KeyboardEvent) => {
-      if (isCompositionKey(event)) return;
-      handle(event);
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
-  // Native `<details>` menus stay open until toggled again; close them on an outside press or a choice.
-  useEffect(() => {
-    const close = (event: Event) => {
-      const target = event.target as Element | null;
-      for (const menu of document.querySelectorAll<HTMLDetailsElement>("details.action-menu[open]")) {
-        if (!menu.contains(target)) menu.open = false;
-        else if (event.type === "click" && target?.closest(".action-menu > div button")) menu.open = false;
-      }
-    };
-    document.addEventListener("pointerdown", close, true);
-    document.addEventListener("click", close, true);
-    return () => {
-      document.removeEventListener("pointerdown", close, true);
-      document.removeEventListener("click", close, true);
-    };
-  }, []);
+      },
+      refresh: () => void refresh(),
+    },
+  );
   useEffect(() => {
     document.documentElement.lang = settings.language;
   }, [settings.language]);
@@ -448,6 +383,14 @@ export function Panel() {
     navigate("detail");
     setSelected(task);
   }
+  function beginCapture(text: string, fromQuick = false) {
+    setCaptureSeed({ text, quick: fromQuick });
+    navigate("capture");
+  }
+  function startFocus(task: Task) {
+    navigate("focus");
+    setSelected(task);
+  }
   useEffect(() => {
     if (!selected || route === "form" || !connection.online) return;
     let stopped = false;
@@ -472,7 +415,7 @@ export function Panel() {
           if (stopped || !isNotFound(error)) return;
           drafts.current.delete(selected.id);
           if (activePage.current.route === "detail") {
-            notify({ message: settings.language === "en" ? "That task was deleted" : "这个任务已被删除" });
+            notify({ message: t("taskDeleted") });
             back();
           }
         });
@@ -486,9 +429,11 @@ export function Panel() {
     setFormSession(crypto.randomUUID());
     setSelected(task);
     const date = (route === "calendar" ? calendarState.selected : board?.context.today) ?? new Date().toISOString().slice(0, 10);
-    setDraft(task ? drafts.current.get(task.id) ?? newDraft(task, date)
-      : composerDraft(drafts.current.get("new"), date, title, fromQuickAdd, route === "calendar"));
-    if (fromQuickAdd && title?.trim()) { setQuick(""); quickRequest.current.edited(); }
+    const initial = task ? drafts.current.get(task.id) ?? newDraft(task, date)
+      : composerDraft(drafts.current.get("new"), date, title, fromQuickAdd, route === "calendar");
+    setDraft(windowsHome && fromQuickAdd && title?.trim() && !smartQuick
+      ? { ...initial, ...quickPlan(date, quickAdd.options) } : initial);
+    if (fromQuickAdd && title?.trim()) { quickAdd.clear(); quickAdd.request.current.edited(); }
     setConflict(false);
     setError(null);
   }
@@ -538,68 +483,55 @@ export function Panel() {
           token: action.token,
           expectedRevision: boardRef.current!.ordering.revision,
         });
-      else
-        await client.updateTask(action.taskId, {
-          expectedVersion: action.expectedVersion,
-          scheduledDate: action.scheduledDate,
-          scheduledAt: action.scheduledAt,
-          ...("dueDate" in action ? { dueDate: action.dueDate, dueAt: action.dueAt } : {}),
-          ...(action.scheduledAt || action.dueAt ? { timezone: action.timezone } : {}),
-        });
+      else await taskCommands.undoReschedule(action);
     });
   }
-  const listTasks = (view === "upcoming" ? board?.upcoming : board?.all) ?? [];
-  const matching = listTasks.filter(
-    (task) =>
-      !search.trim() ||
-      [task.title, task.project ?? "", task.notes ?? ""].some((value) =>
-        value.toLowerCase().includes(search.trim().toLowerCase()),
-      ),
-  );
-  const groupKeys = [
-    ...new Set(
-      matching.map((task) =>
-        view === "all" ? (task.project ?? "") : (planDate(task) ?? ""),
-      ),
-    ),
-  ].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
-  if (
-    view === "all" &&
-    !search.trim() &&
-    matching.length > 0 &&
-    !groupKeys.includes("")
-  )
-    groupKeys.push("");
-  const groups = projectGroups(
-    view === "today"
-      ? ["overdue", "must", "scheduled"].map((section) => ({
-          key: `${board?.context.today}:${section}`,
-          label: t(section as "overdue" | "must" | "scheduled"),
-          tasks:
-            board?.today.items
-              .filter((item) => item.section === section)
-              .map((item) => item.task) ?? [],
-        }))
-      : groupKeys.map((key) => ({
-          key,
-          label:
-            view === "all"
-              ? key || t("ungrouped")
-              : dayLabel(key, settings.language, board?.context.today),
-          tasks: matching.filter(
-            (task) =>
-              (view === "all"
-                ? (task.project ?? "")
-                : (planDate(task) ?? "")) === key,
-          ),
-        })),
-    taskDrag.drag,
-  );
-  const count =
-    view === "today" ? (board?.today.items.length ?? 0) : listTasks.length;
-  const visibleCount = groups.reduce((n, group) => n + group.tasks.length, 0);
-  const completed = board?.today.completed.length ?? 0;
   const next = board?.next.next?.task;
+  const { groups, count, visibleCount } = panelGroups({
+    board,
+    view,
+    search,
+    t,
+    language: settings.language,
+    drag: taskDrag.drag,
+    // The "next" card already is that task's row; listing it again below read as a duplicate.
+    exclude: platform !== "windows" && view === "today" ? next?.id : undefined,
+  });
+  const completed = board?.today.completed.length ?? 0;
+  const windowsHome = platform === "windows" && route === "list";
+  const smartQuick = windowsHome && !!quick.trim() && isSmartCapture(quick);
+  const showNext = view === "today" && next && (platform !== "windows" || !board?.today.items.some(item => item.task.id === next.id));
+  useEffect(() => {
+    const remaining = board?.today.items.length ?? null;
+    const before = remainingToday.current;
+    remainingToday.current = remaining;
+    // Only a change seen live (not a board that opens already empty), and only with something done.
+    if (before !== null && before > 0 && remaining === 0 && (board?.today.completed.length ?? 0) > 0) setDayClear(true);
+  }, [board]);
+  const triageOffer = route === "list" && view === "today" && !triage && triageDue(board);
+  const finishTriage = (kind: "morning" | "overdue", handled: number) => {
+    const today = boardRef.current?.context.today;
+    if (today && kind === "morning") markTriaged(today);
+    setTriageMark((value) => value + 1);
+    setTriage(null);
+    if (handled) notify({ message: phrases(settings.language).sortedTasks(handled) });
+  };
+  const chooseTriage = (task: Task, choice: TriageChoice) => run(async () => {
+    const current = latestOf(boardRef.current, task);
+    const today = boardRef.current!.context.today;
+    if (choice === "drop") await taskCommands.cancel(current);
+    else await client.updateTask(current.id, moveTo(current, triageTarget(choice, today), today));
+  });
+  const allLeftoversToday = () => run(async () => {
+    const snapshot = boardRef.current!;
+    for (const task of leftovers(snapshot)) {
+      const current = latestOf(snapshot, task);
+      await client.updateTask(current.id, moveTo(current, snapshot.context.today, snapshot.context.today));
+    }
+    markTriaged(snapshot.context.today);
+    setTriageMark((value) => value + 1);
+    notify({ message: translate(settings.language)("triageAllMoved") });
+  });
   const addDate =
     route === "calendar" ? calendarState.selected : board?.context.today;
   async function complete(task: Task, feedbackDone = false) {
@@ -616,7 +548,7 @@ export function Panel() {
         : client.completeTask(task.id, { expectedVersion: task.version }));
       if (task.status !== "done")
         notify({
-          message: settings.language === "en" ? `Completed “${result.task.title}”` : `已完成「${result.task.title}」`,
+          message: p.completedTask(result.task.title),
           undo: { kind: "reopen", taskId: result.task.id, version: result.task.version },
         });
       if (selected?.id === task.id) setSelected(result.task);
@@ -641,17 +573,9 @@ export function Panel() {
     snooze: (task) =>
       void run(async () => {
         await taskCommands.snooze(latestTask(task));
-        notify({ message: settings.language === "en" ? "Reminding you in 10 minutes" : "将在 10 分钟后提醒" });
+        notify({ message: t("panelSnoozed") });
       }),
-    tomorrow: (task) =>
-      void run(async () => {
-        const before = latestTask(task);
-        const { task: after } = await taskCommands.tomorrow(before, planToday);
-        notify({
-          message: settings.language === "en" ? "Moved to tomorrow" : "已改期到明天",
-          undo: rescheduleUndo(before, after),
-        });
-      }),
+    tomorrow: (task) => setPendingReschedule({ task: latestTask(task), date: shiftDate(planToday, 1) }),
     edit: (task) => edit(latestTask(task)),
     cancel: (task) => void run(() => taskCommands.cancel(latestTask(task))),
     skip: (task) => void run(() => taskCommands.skip(latestTask(task))),
@@ -679,6 +603,39 @@ export function Panel() {
       task.title,
     );
   }
+  const rowActions: RowActions = { openTask, openTaskMenu, complete };
+  // Single-key list control, installed once; everything it touches is read when the key is pressed.
+  const listKeyState = useRef({ route, triage, keyCard, setView, focusQuickAdd: () => quickAdd.input.current?.focus() });
+  listKeyState.current = { route, triage, keyCard, setView, focusQuickAdd: () => quickAdd.input.current?.focus() };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const state = listKeyState.current;
+      if (state.route !== "list" || state.triage || state.keyCard || event.defaultPrevented) return;
+      if (keysBelongElsewhere(document.activeElement) || document.querySelector(".context-menu, .header-menu, dialog[open]")) return;
+      const intent = listKey(event);
+      if (!intent) return;
+      if (intent.kind === "help") setKeyCard(true);
+      else if (intent.kind === "type") state.focusQuickAdd();
+      else if (intent.kind === "view") state.setView(intent.view);
+      else if (intent.kind === "move") {
+        const next = stepFocus([...document.querySelectorAll<HTMLElement>(ROW_SELECTOR)], document.activeElement, intent.by);
+        if (!next) return;
+        next.focus();
+        next.scrollIntoView({ block: "nearest" });
+      } else {
+        const id = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-task-id]")?.dataset.taskId;
+        const snapshot = boardRef.current;
+        const task = id && [...(snapshot?.all ?? []), ...(snapshot?.today.completed ?? [])].find((item) => item.id === id);
+        if (!task) return;
+        if (intent.action === "complete") void (task.status === "todo" ? complete(task, true) : stableMenuCommands.reopen(task));
+        else if (task.status === "todo" || intent.action === "edit" || intent.action === "requestDelete") stableMenuCommands[intent.action](task);
+      }
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // A menu belongs to the page it was opened on, and its items were built for one connection state.
   useEffect(() => contextMenu.close(), [route, connection.online]);
   function requestDelete(task: Task) {
@@ -701,7 +658,7 @@ export function Panel() {
       setPendingDelete(null);
       deleteTrigger.current = null;
       notify({
-        message: settings.language === "en" ? `Deleted “${task.title}”` : `已删除「${task.title}」`,
+        message: p.deletedTask(task.title),
       });
       // Its draft goes with it, and so does any page of it: detail, or the edit form it was opened on.
       drafts.current.delete(task.id);
@@ -719,25 +676,47 @@ export function Panel() {
       } else if (selected?.id === task.id) setSelected(undefined);
     });
   }
+  const quickForm = (
+    <PanelQuickAdd
+      quick={quickAdd}
+      revealRef={route === "list" ? quickReveal : undefined}
+      windowsHome={windowsHome}
+      smart={smartQuick}
+      clock={board?.context}
+      addDate={addDate}
+      today={board?.context.today}
+      hasBoard={!!board}
+      language={settings.language}
+      online={connection.online}
+      saving={saving}
+      reduced={!!reduced}
+      stillOnPage={() => activePage.current.route === route}
+      run={run}
+      notify={notify}
+      onCapture={(text) => beginCapture(text, true)}
+      onCompose={(title) => edit(undefined, title, true)}
+    />
+  );
   return (
-    <main className="panel-shell"
+    <main className={`panel-shell ${dropping ? "is-dropping" : ""}`} data-route={route}
+      onDragOver={(event) => { if (!takesDrop(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; if (!dropping) setDropping(true); }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); }}
+      onDrop={(event) => { if (!takesDrop(event)) return; event.preventDefault(); setDropping(false); void acceptDrop(event); }}
       onPointerDownCapture={(event) => {
-        if (native && platform === "windows" &&
-          (event.target as Element).closest("input, textarea, button, select, summary, [role=slider], [contenteditable=true]"))
+        if (native && platform === "windows" && event.target instanceof Element &&
+            needsPanelFocus(event.currentTarget, event.target))
           void focusPanel().catch(error => setError(String(error)));
-        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickFocusRevision.current++;
+        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickAdd.focusRevision.current++;
       }}
       onFocusCapture={(event) => {
-        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickFocusRevision.current++;
+        if (event.target instanceof Element && !event.target.closest(".quick-row")) quickAdd.focusRevision.current++;
       }}
     >
       {native && (
         <>
           <ResizeEdge
             direction="West"
-            label={
-              settings.language === "en" ? "Resize panel width" : "面板宽度"
-            }
+            label={t("resizeWidth")}
             onError={setError}
             onReset={() => {
               const next = { ...settings, width: 340 };
@@ -747,9 +726,7 @@ export function Panel() {
           />
           <ResizeEdge
             direction="South"
-            label={
-              settings.language === "en" ? "Resize panel height" : "面板高度"
-            }
+            label={t("resizeHeight")}
             onError={setError}
             onReset={() => {
               const next = { ...settings, height: 680 };
@@ -760,358 +737,101 @@ export function Panel() {
         </>
       )}
 
-      {taskDrag.drag && (
-        <div
-          aria-hidden="true"
-          inert
-          className={`drag-card graphite ${taskDrag.drag.landing ? "landing" : ""}`}
-          style={{
-            position: "fixed",
-            left: taskDrag.drag.x,
-            top: taskDrag.drag.y,
-            width: taskDrag.drag.width,
-            pointerEvents: "none",
-            zIndex: 40,
-            transform: taskDrag.drag.landing
-              ? `translate(${taskDrag.drag.landing.x - taskDrag.drag.x}px, ${taskDrag.drag.landing.y - taskDrag.drag.y}px)`
-              : undefined,
-          }}
-        >
-          <TaskRow
-            task={taskDrag.drag.task}
-            disabled={false}
-            onOpen={() => {}}
-            onComplete={async () => {}}
-          />
-        </div>
-      )}
+      {taskDrag.drag && <DragCard drag={taskDrag.drag} />}
       {pendingDelete && (
-        <div className="confirmation frost" role="alertdialog" aria-label={deleteConfirmText(settings.language).title}>
-          <h3>{deleteConfirmText(settings.language).title}</h3>
-          <p>{deleteConfirmText(settings.language).body}</p>
-          <button
-            className="pill danger"
-            disabled={!connection.online || saving}
-            onClick={() => void confirmDelete(pendingDelete)}
-          >
-            {deleteConfirmText(settings.language).confirm}
-          </button>
-          <button className="text-button" ref={deleteCancel} onClick={closeDelete}>
-            {deleteConfirmText(settings.language).cancel}
-          </button>
-        </div>
+        <DeleteConfirmation
+          task={pendingDelete}
+          language={settings.language}
+          disabled={!connection.online || saving}
+          cancelRef={deleteCancel}
+          onConfirm={(task) => void confirmDelete(task)}
+          onCancel={closeDelete}
+        />
+      )}
+      {pendingReschedule && (
+        <RescheduleDialog tasks={[pendingReschedule.task]} date={pendingReschedule.date} dateLocked={pendingReschedule.locked}
+          language={settings.language} disabled={saving || !connection.online} onCancel={() => setPendingReschedule(null)}
+          onConfirm={async (date, mode) => {
+            const before = pendingReschedule.task;
+            const { task: after } = await taskCommands.reschedule(before, date, mode);
+            notify({ message: p.movedTo(date), undo: rescheduleUndo(before, after) });
+            setPendingReschedule(null);
+            void refresh();
+          }} />
       )}
       {pendingMove && (
-        <div className="confirmation frost" role="alertdialog">
-          <h3>
-            {settings.language === "en"
-              ? "Plan is past the deadline"
-              : "计划晚于截止时间"}
-          </h3>
-          <p>
-            {settings.language === "en"
-              ? `Moving “${pendingMove.title}” to ${dayLabel(pendingMove.input.targetGroup, settings.language, board?.context.today)} lands after its deadline. The deadline and reminder keep their values.`
-              : `将「${pendingMove.title}」改期到 ${dayLabel(pendingMove.input.targetGroup, settings.language, board?.context.today)}，会晚于原截止时间。截止日期和提醒时间将保持原值。`}
-          </p>
-          <button
-            className="pill"
-            onClick={() =>
-              void run(async () => {
-                const result = await client.moveTask(
-                  pendingMove.id,
-                  { ...pendingMove.input, allowPastDeadline: true },
-                  { idempotencyKey: crypto.randomUUID() },
-                );
-                announceMove(pendingMove.input, result.undoToken);
-                setPendingMove(null);
-              })
-            }
-          >
-            {settings.language === "en"
-              ? "Reschedule and keep deadline"
-              : "保留截止日期并改期"}
-          </button>
-          <button className="text-button" onClick={() => setPendingMove(null)}>
-            {settings.language === "en" ? "Cancel" : "取消"}
-          </button>
-        </div>
+        <PastDeadlineConfirmation
+          move={pendingMove}
+          language={settings.language}
+          today={board?.context.today}
+          onConfirm={() =>
+            void run(async () => {
+              const result = await client.moveTask(
+                pendingMove.id,
+                { ...pendingMove.input, allowPastDeadline: true },
+                { idempotencyKey: crypto.randomUUID() },
+              );
+              announceMove(pendingMove.input, result.undoToken);
+              setPendingMove(null);
+            })
+          }
+          onCancel={() => setPendingMove(null)}
+        />
       )}
-      <motion.header className={`tile ${route === "settings" ? "" : "graphite"} panel-header`} data-route={route} ref={headerReveal}>
-        <div className="brand" onPointerDown={(event) => {
-          if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
-          event.preventDefault();
-          void startDrag().catch((error) => setError(String(error)));
-        }}>
-          {route === "list" ? (
-            <Mark />
-          ) : (
-            <button
-              className="icon-button back-button"
-              onClick={back}
-              aria-label={t("cancel")}
-              title={`${t("cancel")} (${chord("[")})`}
-            >
-              <Icon name="back" />
-            </button>
-          )}
-          <span>{route === "settings" ? t("settings") : "TodoCue"}</span>
-          <div
-            className="drag-zone"
-            aria-hidden="true"
-          />
-          {route === "list" && (
-            <button
-              className="icon-button"
-              onClick={() => {
-                setQuickDate(board?.context.today);
-                navigate("calendar");
-              }}
-              aria-label={
-                settings.language === "en" ? "Open calendar" : "打开日历"
-              }
-              title={`${settings.language === "en" ? "Open calendar" : "打开日历"} (${chord("⇧K")})`}
-            >
-              <Icon name="calendar" />
-            </button>
-          )}
-          <button
-            className={`icon-button ${panelPinned ? "is-pinned" : ""}`}
-            onClick={() => setPanelPinned((value) => !value)}
-            aria-label={settings.language === "en" ? "Pin panel" : "固定面板"}
-            aria-pressed={panelPinned}
-            title={
-              panelPinned
-                ? settings.language === "en" ? "Unpin (allow Esc to hide)" : "取消固定（允许 Esc 收起）"
-                : settings.language === "en" ? "Pin the panel so Esc doesn’t hide it" : "固定面板，防止 Esc 误收起"
-            }
-          >
-            <Icon name="pin" />
-          </button>
-          <button
-            className="icon-button"
-            onClick={() => setMenuOpen((value) => !value)}
-            aria-expanded={menuOpen}
-            aria-label={
-              settings.language === "en" ? "More actions" : "更多操作"
-            }
-            title={settings.language === "en" ? "More actions" : "更多操作"}
-          >
-            <Icon name="more" />
-          </button>
-          <button
-            className="icon-button"
-            onClick={() => void hidePanel()}
-            aria-label={t("hide")}
-            title={settings.language === "en" ? "Hide the panel; tasks and reminders keep running" : "收起面板，任务与提醒继续运行"}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
-        <AnimatePresence initial={false} mode="popLayout">
-        {route === "list" ? (
-          <HeaderSwap key="list" reduced={!!reduced}>
-            <nav className="tabs" aria-label="任务视图切换">
-              <div className="tab-dots">
-                {(["today", "upcoming", "all"] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setView(tab)}
-                    aria-label={t(tab)}
-                    aria-current={view === tab ? "page" : undefined}
-                  >
-                    <span className="dot-ring" />
-                    {view === tab && (
-                      <motion.span
-                        className="dot-active"
-                        layoutId={reduced ? undefined : "selected-view"}
-                        transition={motionTokens.snap}
-                      />
-                    )}
-                    <span className="dot-center" />
-                  </button>
-                ))}
-              </div>
-              <div className="tab-labels">
-                {(["today", "upcoming", "all"] as const).map((tab, i) => (
-                  <span key={tab}>
-                    {i > 0 && <span className="tab-separator">·</span>}
-                    <button
-                      onClick={() => setView(tab)}
-                      className={view === tab ? "selected" : ""}
-                      aria-hidden="true"
-                      tabIndex={-1}
-                    >
-                      {t(tab)}
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </nav>
-            <div className="instrument">
-              <Numeral value={count} />
-              <div className="instrument-caption">
-                <strong>
-                  {settings.language === "en"
-                    ? view === "upcoming"
-                      ? "upcoming"
-                      : "to-dos"
-                    : view === "upcoming"
-                      ? "件即将到来"
-                      : "件待办"}
-                </strong>
-                <time>
-                  {view === "today"
-                    ? `${board ? new Intl.DateTimeFormat(settings.language, { month: "long", day: "numeric", weekday: "short", timeZone: board.context.timezone }).format(new Date(board.context.now)) : "—"} · ${t("completed")} ${completed}`
-                    : settings.language === "en"
-                      ? view === "all"
-                        ? "Organized by project"
-                        : "Ordered by planned date"
-                      : view === "all"
-                        ? "按项目整理"
-                        : "按计划日期排列"}
-                </time>
-              </div>
-            </div>
-          </HeaderSwap>
-        ) : (
-          route !== "detail" && (
-            <HeaderSwap key={route} reduced={!!reduced}>
-            <h1 className="page-heading">
-              {route === "settings"
-                ? settings.language === "en"
-                  ? "Preferences"
-                  : "偏好设置"
-                : route === "calendar"
-                  ? settings.language === "en"
-                    ? "Calendar"
-                    : "日历"
-                  : route === "completed"
-                    ? t("completed")
-                    : route === "periodic"
-                      ? settings.language === "en"
-                        ? "Periodic reminders"
-                        : "周期提醒"
-                      : route === "periodicForm"
-                        ? periodicDraft.original
-                          ? settings.language === "en"
-                            ? "Edit periodic reminder"
-                            : "编辑周期提醒"
-                          : t("addReminder")
-                        : selected
-                          ? t("edit")
-                          : settings.language === "en"
-                            ? "A little thing to remember"
-                            : "记下一件事"}
-            </h1>
-            </HeaderSwap>
-          )
-        )}
-        </AnimatePresence>
-        {!connection.online && (
-          <OfflineBanner
-            language={settings.language}
-            message={connection.message}
-            retrying={retrying}
-            onRetry={() => {
-              setRetrying(true);
-              void reconnect().catch((error) => setError(String(error))).finally(() => setRetrying(false));
-            }}
-          />
-        )}
-      </motion.header>
+      <PanelHeader
+        route={route}
+        view={view}
+        onView={setView}
+        reduced={!!reduced}
+        revealRef={headerReveal}
+        language={settings.language}
+        commandKey={settings.commandKey}
+        board={board}
+        count={count}
+        completed={completed}
+        pinned={panelPinned}
+        notice={!windowsHome && route === "list" && health.banner ? (
+          <NotificationBadge banner={health.banner} busy={health.busy} reduced={!!reduced}
+            language={settings.language} placement="down" onAction={(type) => void health.run(type)} />
+        ) : null}
+        menuOpen={menuOpen}
+        onToggleMenu={() => setMenuOpen((value) => !value)}
+        editingPeriodic={!!periodicDraft.original}
+        editingTask={!!selected}
+        connection={connection}
+        retrying={retrying}
+        onRetry={() => {
+          setRetrying(true);
+          void reconnect().catch((error) => setError(String(error))).finally(() => setRetrying(false));
+        }}
+        onBack={back}
+        onNavigate={navigate}
+        onError={setError}
+      />
+      <AnimatePresence>
       {menuOpen && (
-        <div
-          className="header-menu graphite"
-          onMouseLeave={() => setMenuOpen(false)}
-        >
-          <button
-            disabled={!connection.online}
-            onClick={() => {
-              edit();
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="plus" />
-            {t("newTask")}
-          </button>
-          <button
-            disabled={!connection.online}
-            onClick={() => {
-              editPeriodic();
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="clock" />
-            {t("addReminder")}
-          </button>
-          <button
-            onClick={() => {
-              navigate("periodic");
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="repeat" />
-            {settings.language === "en" ? "Periodic reminders…" : "周期提醒…"}
-          </button>
-          <button
-            onClick={() => {
-              navigate("completed");
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="check" />
-            {t("completed")}…
-          </button>
-          <button
-            onClick={() => {
-              navigate("settings");
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="settings" />
-            {t("settings")}
-          </button>
-          <button
-            onClick={() => {
-              void refresh();
-              setMenuOpen(false);
-            }}
-          >
-            <Icon name="repeat" />
-            {settings.language === "en" ? "Refresh" : "刷新"}
-          </button>
-          <button
-            onClick={() => {
-              void client
-                .export()
-                .then((bundle) =>
-                  exportJson(
-                    `todocue-export-${new Date().toLocaleDateString("sv-SE")}.json`,
-                    JSON.stringify(bundle, null, 2),
-                  ),
-                )
-                .then((path) => {
-                  const name = path.split(/[\\/]/).pop() ?? path;
-                  notify({ message: settings.language === "en" ? `Exported to ${name}` : `已导出到 ${name}` });
-                })
-                .catch((failure) => setError(String(failure)));
-              setMenuOpen(false);
-            }}
-          >
-            ↓ {settings.language === "en" ? "Export JSON" : "导出 JSON"}
-          </button>
-          <div className="header-menu-divider" role="separator" />
-          <button
-            onClick={() => {
-              setMenuOpen(false);
-              void quitApp();
-            }}
-          >
-            <Icon name="power" />
-            {settings.language === "en" ? "Quit TodoCue" : "退出 TodoCue"}
-          </button>
-        </div>
+        <PanelHeaderMenu
+          key="menu"
+          reduced={!!reduced}
+          language={settings.language}
+          online={connection.online}
+          pinned={panelPinned}
+          onTogglePin={() => setPanelPinned((value) => !value)}
+          onOpenCalendar={() => {
+            setQuickDate(board?.context.today);
+            navigate("calendar");
+          }}
+          onClose={() => setMenuOpen(false)}
+          onKeyCard={() => setKeyCard(true)}
+          onNewTask={() => edit()}
+          onNewPeriodic={() => editPeriodic()}
+          onNavigate={navigate}
+          onRefresh={() => void refresh()}
+          onNotify={notify}
+          onError={setError}
+        />
       )}
+      </AnimatePresence>
       <div className="page-stage">
         <AnimatePresence initial={false}>
           <RouteSurface
@@ -1120,6 +840,16 @@ export function Panel() {
             depth={history.current.length}
             reveal={route === "list" ? undefined : pageReveal}
           >
+            <PageBoundary language={settings.language}>
+            <Suspense fallback={<p role="status" className="tool-status">{t("loading")}</p>}>
+            {isTool(route) && (board ? <Toolbox tool={route} board={board} task={selected} language={settings.language}
+              openTask={openTask} startFocus={startFocus} refresh={refresh} initialText={captureSeed.text}
+              onTool={name => name === "capture" ? beginCapture("") : navigate(name)}
+              onDone={() => {
+                if (captureSeed.quick) { quickAdd.clear(); quickAdd.request.current.edited(); }
+                setCaptureSeed({ text: "", quick: false });
+                back();
+              }} /> : <NotFoundPage language={settings.language} loading onBack={back} />)}
             {(route === "list" || route === "calendar") && (
               <>
                 {route === "calendar" && (
@@ -1145,440 +875,113 @@ export function Panel() {
                     onError={setError}
                   />
                 )}
+                {windowsHome && quickForm}
                 {route === "list" && (
                   <motion.div layoutScroll className="list-scroll" ref={listScroll}>
                     {moving && (
                       <div className="list-hint" role="status">
-                        {settings.language === "en" ? "Saving the move…" : "正在保存移动…"}
+                        {t("savingMove")}
                       </div>
                     )}
-                    <AnimatePresence initial={false}>
-                      {health.banner && (
-                        <NotificationStrip
-                          key="notification-strip"
-                          banner={health.banner}
-                          busy={health.busy}
-                          reduced={!!reduced}
-                          language={settings.language}
-                          onAction={(type) => void health.run(type)}
-                        />
-                      )}
-                    </AnimatePresence>
-                    <AnimatePresence initial={false} mode="popLayout">
-                    {view === "today" && next && (
-                      <motion.section
-                        key="next-card"
-                        className="tile frost next-card"
-                        {...menuTriggers((anchor) => openTaskMenu(next, anchor))}
-                        ref={nextReveal}
-                        style={{ originY: 0 }}
-                        initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-                        transition={reduced ? { duration: 0.12 } : motionTokens.list}
-                      >
-                        <div className="next-heading">
-                          <span className="eyebrow">NEXT</span>
-                          <span>{t("next")}</span>
-                          <span className="next-reason">
-                            {board?.next.next?.group === "overdue"
-                              ? t("overdue")
-                              : board?.next.next?.group === "due_today"
-                                ? t("must")
-                                : board?.next.next?.group ===
-                                    "scheduled_reached"
-                                  ? settings.language === "en"
-                                    ? "Planned time reached"
-                                    : "已到计划时间"
-                                  : settings.language === "en"
-                                    ? "Unscheduled"
-                                    : "未安排"}
-                          </span>
-                        </div>
-                        <div className="next-body">
-                          <div className="next-swap">
-                          <AnimatePresence initial={false} mode="popLayout">
-                          <VerticalSwap key={next.id} reduced={!!reduced}>
-                            <button
-                              className={`next-title ${finishing.has(next.id) ? "finishing-title" : ""}`}
-                              onClick={() => openTask(next)}
-                            >
-                              {next.title}
-                            </button>
-                            <TaskMetadata
-                              task={next}
-                              language={settings.language}
-                              today={board?.context.today}
-                            />
-                            <div className="next-actions">
-                              <button
-                                className="pill"
-                                disabled={
-                                  !connection.online ||
-                                  saving ||
-                                  finishing.has(next.id)
-                                }
-                                onClick={() => void complete(next)}
-                              >
-                                <span className="orange-disc">
-                                  <Icon name="check" />
-                                </span>
-                                {t("complete")}
-                              </button>
-                              <button
-                                className="icon-button"
-                                onClick={() => openTask(next)}
-                                aria-label={t("details")}
-                              >
-                                <Icon name="open" />
-                              </button>
-                            </div>
-                          </VerticalSwap>
-                          </AnimatePresence>
-                          </div>
-                          <Gauge
-                            completed={completed}
-                            total={count + completed}
-                          />
-                        </div>
-                      </motion.section>
+                    {board && welcomeDue(board) && (
+                      <Welcome
+                        board={board}
+                        language={settings.language}
+                        disabled={!connection.online || saving}
+                        onFocusInput={() => quickAdd.input.current?.focus()}
+                        onRemind={(task, at) => run(() => client.updateTask(task.id, { expectedVersion: latestOf(boardRef.current, task).version, reminderAt: at }))}
+                        onFinish={() => setWelcomeMark((value) => value + 1)}
+                      />
                     )}
-                    </AnimatePresence>
-                    <motion.section
-                      layout="position"
-                      transition={reduced ? { duration: 0.12 } : motionTokens.list}
-                      ref={listReveal}
-                      className="tile graphite task-list"
-                      aria-label={t(view)}
-                    >
-                      {view === "all" && (
-                        <div className="search-field">
-                          <Icon name="search" />
-                          <input
-                            aria-label={
-                              settings.language === "en"
-                                ? "Search tasks"
-                                : "搜索任务"
-                            }
-                            placeholder={
-                              settings.language === "en"
-                                ? "Search tasks, projects or notes"
-                                : "搜索任务、项目或备注"
-                            }
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                          />
-                          {search && (
-                            <button
-                              type="button"
-                              className="search-clear"
-                              aria-label={settings.language === "en" ? "Clear search" : "清除搜索"}
-                              title={settings.language === "en" ? "Clear search" : "清除搜索"}
-                              onClick={() => setSearch("")}
-                            >
-                              <Icon name="close" size={10} />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      <AnimatePresence initial={false} mode="popLayout">
-                      <TabSwap key={view} direction={viewDirection} reduced={!!reduced}>
-                      {view === "all" && search.trim() && (
-                        <p className="search-hint">
-                          {settings.language === "en"
-                            ? "Clear the search to reorder by dragging"
-                            : "清除搜索后可拖动调整顺序"}
-                        </p>
-                      )}
-                      {!board && connection.online ? (
-                        <div className="skeleton" />
-                      ) : visibleCount === 0 && !(view === "today" && next) ? (
-                        !board ? (
-                          <EmptyState
-                            icon="clock"
-                            title={settings.language === "en" ? "Tasks show up here once connected" : "连接后，任务会显示在这里"}
-                          />
-                        ) : (
-                          <EmptyState {...emptyCopy(view, !!search.trim(), completed, settings.language)}
-                            onAction={view !== "upcoming" && !search.trim() ? () => quickInput.current?.focus() : undefined}
-                          />
-                        )
-                      ) : (
-                        groups
-                          .filter(
-                            (group) => group.tasks.length || view === "all",
-                          )
-                          .map((group) => (
-                            <section key={group.key}>
-                              {group.label && (
-                                <h3
-                                  data-drop-group={group.key}
-                                  data-before-id={group.tasks[0]?.id ?? ""}
-                                >
-                                  {group.label}
-                                  <span>{group.tasks.length}</span>
-                                  {board?.ordering.groups.some(
-                                    (order) =>
-                                      order.view === view &&
-                                      order.group === group.key &&
-                                      order.taskIds.length > 0,
-                                  ) && (
-                                    <button
-                                      className="group-reset"
-                                      disabled={
-                                        !connection.online ||
-                                        saving ||
-                                        !!taskDrag.drag
-                                      }
-                                      onClick={() =>
-                                        void run(async () => {
-                                          const result =
-                                            await client.resetOrder({
-                                              view,
-                                              group: group.key,
-                                              expectedRevision:
-                                                board!.ordering.revision,
-                                            });
-                                          notify({
-                                            message: settings.language === "en" ? "Order updated" : "已恢复自动排序",
-                                            undo: { kind: "order", token: result.undoToken },
-                                          });
-                                        })
-                                      }
-                                      aria-label={
-                                        settings.language === "en"
-                                          ? `Restore automatic order in ${group.label}`
-                                          : `${group.label}恢复自动排序`
-                                      }
-                                      title={settings.language === "en" ? "Manual order · restore automatic" : "手动排序 · 恢复自动排序"}
-                                    >
-                                      <Icon name="repeat" size={10} />
-                                    </button>
-                                  )}
-                                </h3>
-                              )}
-                              <AnimatePresence initial={false} mode="popLayout">
-                                {group.tasks.map((task) => (
-                                  <TaskRow
-                                    group={group.key}
-                                    dragging={
-                                      taskDrag.drag?.task.id === task.id
-                                    }
-                                    showProject={view !== "all"}
-                                    today={board?.context.today}
-                                    onDrag={(task, event) =>
-                                      taskDrag.begin(task, group.key, event)
-                                    }
-                                    key={task.id}
-                                    task={task}
-                                    disabled={!connection.online || saving}
-                                    completingExternal={finishing.has(task.id)}
-                                    onComplete={async (task) => {
-                                      return complete(task, true);
-                                    }}
-                                    onOpen={openTask}
-                                    onMenu={openTaskMenu}
-                                  />
-                                ))}
-                              </AnimatePresence>
-                              <div
-                                className="group-end"
-                                data-drop-group={group.key}
-                                data-before-id=""
-                              />
-                            </section>
-                          ))
-                      )}
-                      {view === "today" && completed > 0 && (
-                        <div className="completed-today">
-                          <div className="completed-today-heading">
-                            <button
-                              aria-expanded={completedExpanded}
-                              aria-label={
-                                settings.language === "en"
-                                  ? `${completedExpanded ? "Collapse" : "Expand"} completed today`
-                                  : `${completedExpanded ? "收起" : "展开"}今日已完成`
-                              }
-                              onClick={() =>
-                                setCompletedExpanded((value) => !value)
-                              }
-                            >
-                              <Icon
-                                name="chevron"
-                                size={10}
-                                style={{
-                                  transform: completedExpanded
-                                    ? "rotate(90deg)"
-                                    : undefined,
-                                }}
-                              />
-                              {settings.language === "en"
-                                ? "Completed today"
-                                : "今日已完成"}{" "}
-                              {completed}
-                            </button>
-                            <button onClick={() => navigate("completed")}>
-                              {settings.language === "en"
-                                ? "View all"
-                                : "查看全部"}
-                            </button>
-                          </div>
-                          <AnimatePresence initial={false} mode="popLayout">
-                          {completedExpanded &&
-                            board?.today.completed.map((task) => (
-                              <TaskRow
-                                key={task.id}
-                                task={task}
-                                today={board.context.today}
-                                disabled={!connection.online || saving}
-                                onOpen={openTask}
-                                onMenu={openTaskMenu}
-                                onComplete={(task) => complete(task, true)}
-                              />
-                            ))}
-                          </AnimatePresence>
-                        </div>
-                      )}
-                      </TabSwap>
-                      </AnimatePresence>
-                    </motion.section>
+                    {!!board?.review?.length && (
+                      <AgentReview
+                        tasks={board.review}
+                        language={settings.language}
+                        today={board.context.today}
+                        disabled={!connection.online || saving}
+                        reduced={!!reduced}
+                        onOpen={openTask}
+                        onKeep={(task) => void run(() => client.acceptTask(task.id))}
+                        onDiscard={(task) => void run(async () => {
+                          await client.deleteTask(task.id, { expectedVersion: task.version });
+                          notify({ message: translate(settings.language)("movedToTrash") });
+                        })}
+                        onKeepAll={() => void run(async () => {
+                          for (const task of boardRef.current?.review ?? []) await client.acceptTask(task.id);
+                        })}
+                      />
+                    )}
+                    <PanelNext
+                      next={next}
+                      show={!!showNext}
+                      board={board}
+                      language={settings.language}
+                      online={connection.online}
+                      saving={saving}
+                      finishing={finishing}
+                      reduced={!!reduced}
+                      count={count}
+                      completed={completed}
+                      revealRef={nextReveal}
+                      actions={rowActions}
+                    />
+                    <PanelTaskList
+                      view={view}
+                      viewDirection={viewDirection}
+                      board={board}
+                      groups={groups}
+                      visibleCount={visibleCount}
+                      hasNext={!!next}
+                      completed={completed}
+                      search={search}
+                      onSearch={setSearch}
+                      completedExpanded={completedExpanded}
+                      onToggleCompleted={() => setCompletedExpanded((value) => !value)}
+                      language={settings.language}
+                      online={connection.online}
+                      saving={saving}
+                      finishing={finishing}
+                      reduced={!!reduced}
+                      windowsHome={windowsHome}
+                      drag={taskDrag.drag}
+                      onDrag={taskDrag.begin}
+                      revealRef={listReveal}
+                      run={run}
+                      notify={notify}
+                      onFocusQuickAdd={() => quickAdd.input.current?.focus()}
+                      onViewCompleted={() => navigate("completed")}
+                      triageOffer={triageOffer ? leftovers(board).length : 0}
+                      onTriage={(kind) => setTriage({ kind, tasks: kind === "morning" ? leftovers(board) : overdueTasks(board) })}
+                      onTriageAllToday={() => void allLeftoversToday()}
+                      onTriageDismiss={() => finishTriage("morning", 0)}
+                      todayLayout={todayLayout}
+                      onTodayLayout={chooseTodayLayout}
+                      onSchedule={scheduleAt}
+                      onResize={(task, minutes) => run(async () => {
+                        await client.updateTask(task.id, { expectedVersion: latestOf(boardRef.current, task).version, estimateMinutes: minutes });
+                        notify({ message: phrases(settings.language).estimateSet(minutes) });
+                      })}
+                      actions={rowActions}
+                    />
                   </motion.div>
                 )}
-                <motion.form
-                  ref={route === "list" ? quickReveal : undefined}
-                  className="tile frost quick-add"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!quick.trim() || saving || !connection.online) return;
-                    const submitter = (event.nativeEvent as SubmitEvent).submitter;
-                    const focusRevision = quickFocusRevision.current;
-                    const ownsFocus = document.activeElement === quickInput.current ||
-                      document.activeElement === submitter || (!!submitter && document.activeElement === document.body);
-                    const title = quick,
-                      payload = { title, scheduledDate: addDate };
-                    const operation = quickRequest.current.begin(payload);
-                    if (!operation) return;
-                    // Disabling the submit button can move focus to BODY before the response.
-                    if (ownsFocus) quickInput.current?.focus();
-                    void run(async () => {
-                      try {
-                        const created = await client.createTask(payload, { idempotencyKey: operation.key });
-                        notify({
-                          message: settings.language === "en" ? `Added “${created.task.title}”` : `已添加「${created.task.title}」`,
-                        });
-                        const restoreFocus = ownsFocus && activePage.current.route === route && quickFocusRevision.current === focusRevision && (
-                          document.activeElement === quickInput.current || document.activeElement === submitter ||
-                          document.activeElement === document.body
-                        );
-                        if (quickRequest.current.commit(operation)) setQuick("");
-                        if (restoreFocus) requestAnimationFrame(() => {
-                          if (activePage.current.route === route && quickFocusRevision.current === focusRevision)
-                            quickInput.current?.focus();
-                        });
-                      } finally { quickRequest.current.settle(); }
-                    });
-                  }}
-                >
-                  <div className="quick-row">
-                    <motion.button
-                      className={`quick-disc ${quickFocused || quick.trim() ? "focused" : ""}`}
-                      type={quick.trim() ? "submit" : "button"}
-                      onClick={() => {
-                        if (!quick.trim()) quickInput.current?.focus();
-                      }}
-                      disabled={!connection.online || saving}
-                      aria-label={t("save")}
-                      whileTap={reduced ? undefined : { scale: 0.9 }}
-                    >
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        <motion.span
-                          key={quick.trim() ? "send" : "plus"}
-                          initial={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
-                          animate={{
-                            opacity: 1,
-                            scale: 1,
-                            rotate:
-                              !quick.trim() && quickFocused && !reduced
-                                ? 90
-                                : 0,
-                          }}
-                          exit={{ opacity: 0, scale: reduced ? 1 : 0.4 }}
-                          transition={reduced ? { duration: 0.12 } : motionTokens.snap}
-                        >
-                          <Icon name={quick.trim() ? "up" : "plus"} size={20} />
-                        </motion.span>
-                      </AnimatePresence>
-                    </motion.button>
-                    <input
-                      ref={quickInput}
-                      value={quick}
-                      onFocus={() => setQuickFocused(true)}
-                      onBlur={() => setQuickFocused(false)}
-                      onInput={() => quickRequest.current.edited()}
-                      onChange={(event) => setQuick(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (
-                          isCompositionKey(event.nativeEvent) &&
-                          event.key === "Enter"
-                        )
-                          event.preventDefault();
-                      }}
-                      placeholder={
-                        addDate && addDate !== board?.context.today
-                          ? `${settings.language === "en" ? "Add to" : "添加到"} ${dayLabel(addDate!, settings.language)}…`
-                          : settings.language === "en"
-                            ? "Add to today…"
-                            : "添加到今天…"
-                      }
-                      aria-label={
-                        settings.language === "en"
-                          ? "Quick add to today"
-                          : "快速添加到今天"
-                      }
-                      disabled={!connection.online}
-                    />
-                    {!quick.trim() && (
-                      <button
-                        className="icon-button"
-                        type="button"
-                        onClick={() => edit(undefined, quick, true)}
-                        aria-label={t("details")}
-                      >
-                        <Icon name="edit" />
-                      </button>
+                {!windowsHome && quickForm}
+                {windowsHome && (
+                  <footer className="desktop-controls">
+                    <EdgePreviewButton settings={settings} disabled={saving} onEnable={async () => {
+                      const next = { ...settings, notchEnabled: true };
+                      await saveSettings(next);
+                      setSettings(next);
+                    }} />
+                    <button type="button" onClick={() => navigate("reminders")}>
+                      <Icon name="bell" size={16} />{t("remindersCenter")}
+                    </button>
+                    {health.banner && (
+                      <NotificationBadge banner={health.banner} busy={health.busy} reduced={!!reduced}
+                        language={settings.language} placement="up" onAction={(type) => void health.run(type)} />
                     )}
-                  </div>
-                  <AnimatePresence>
-                    {(quickFocused || quick.trim()) && (
-                      <motion.div
-                        className="quick-details"
-                        initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                        transition={reduced ? { duration: 0.12 } : motionTokens.snap}
-                      >
-                        <span>
-                          <Icon name="calendar" size={12} />
-                          {addDate
-                            ? dayLabel(
-                                addDate,
-                                settings.language,
-                                board?.context.today,
-                              )
-                            : t("today")}
-                        </span>
-                        <button
-                          className="text-button"
-                          type="button"
-                          onClick={() => edit(undefined, quick, true)}
-                        >
-                          {t("details")}
-                        </button>
-                        <span>↵</span>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </motion.form>
+                  </footer>
+                )}
               </>
             )}
             {route === "completed" && (
@@ -1676,7 +1079,10 @@ export function Panel() {
             {route === "detail" && selected && (
               <Detail
                 key={selected.id}
+                windows={platform === "windows"}
                 task={selected}
+                onTools={task => { navigate("tools"); setSelected(task); }}
+                onFocus={startFocus}
                 language={settings.language}
                 today={board?.context.today ?? calendarState.anchor}
                 online={connection.online}
@@ -1719,10 +1125,10 @@ export function Panel() {
                 onSaved={(task, submitted) => {
                   notify({
                     message: submitted.original
-                      ? settings.language === "en" ? "Saved" : "已保存"
+                      ? t("saved")
                       : submitted.repeat !== "none"
-                        ? settings.language === "en" ? "Repeating task created" : "已创建重复任务"
-                        : settings.language === "en" ? `Added “${task.title}”` : `已添加「${task.title}」`,
+                        ? t("repeatingCreated")
+                        : p.addedTask(task.title),
                   });
                   const key = submitted.original?.id ?? "new";
                   const cached = drafts.current.get(key);
@@ -1750,7 +1156,7 @@ export function Panel() {
                           ? "detail"
                           : (previous?.route ?? "list"),
                       );
-                      setQuick("");
+                      quickAdd.clear();
                     }
                   } else if (activePage.current.route === "form" && ownDraft) {
                     // Reopening the same logical draft creates a new mounted form. Its own earlier
@@ -1781,86 +1187,47 @@ export function Panel() {
                 onReconnect={reconnect}
               />
             )}
+            </Suspense>
+            </PageBoundary>
           </RouteSurface>
         </AnimatePresence>
       </div>
       <AnimatePresence>
-        {toast && (
-          <motion.aside
-            key={toast.id}
-            className={`toast graphite ${toast.kind === "error" ? "toast-error" : ""} ${route !== "list" && route !== "calendar" ? "toast-top" : ""}`}
-            role={toast.kind === "error" ? "alert" : "status"}
-            style={{ transformOrigin: route !== "list" && route !== "calendar" ? "top" : "bottom" }}
-            initial={
-              reduced
-                ? { opacity: 0 }
-                : { opacity: 0, y: route !== "list" && route !== "calendar" ? -16 : 16, scale: 0.96 }
-            }
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={
-              reduced
-                ? { opacity: 0, transition: { duration: 0.12 } }
-                : { opacity: 0, scale: 0.96, transition: { duration: 0.14, ease: "easeIn" } }
-            }
-            transition={reduced ? { duration: 0.12 } : motionTokens.settle}
-          >
-            <span className="toast-message">{toast.message}</span>
-            {toast.undo && (
-              <button
-                className="toast-undo"
-                disabled={!connection.online || saving || !!taskDrag.drag}
-                title={`${settings.language === "en" ? "Undo" : "撤销"} (${chord("Z")})`}
-                onClick={() => void undoAction(toast.undo!)}
-              >
-                {settings.language === "en" ? "Undo" : "撤销"}
-              </button>
-            )}
-            <button
-              className="toast-close"
-              aria-label={settings.language === "en" ? "Dismiss" : "关闭提示"}
-              onClick={() => dismiss(toast.id)}
-            >
-              <Icon name="close" size={10} />
-            </button>
-          </motion.aside>
+        {dayClear && board && (
+          <DayClear key="clear" completed={board.today.completed.length} language={settings.language} reduced={!!reduced}
+            onDone={() => setDayClear(false)} />
         )}
       </AnimatePresence>
+      <AnimatePresence>
+        {keyCard && <KeyCard key="keys" language={settings.language} onClose={() => setKeyCard(false)} />}
+      </AnimatePresence>
+      <AnimatePresence>
+        {triage && board && (
+          <TriageDeck
+            key={triage.kind}
+            tasks={triage.tasks}
+            today={board.context.today}
+            language={settings.language}
+            reduced={!!reduced}
+            title={triage.kind === "morning"
+              ? translate(settings.language)("triageMorningTitle")
+              : translate(settings.language)("triageOverdueTitle")}
+            onChoose={chooseTriage}
+            onClose={(handled) => finishTriage(triage.kind, handled)}
+          />
+        )}
+      </AnimatePresence>
+      <PanelToast
+        toast={toast}
+        route={route}
+        reduced={!!reduced}
+        language={settings.language}
+        undoDisabled={!connection.online || saving || !!taskDrag.drag}
+        onUndo={(action) => void undoAction(action)}
+        onDismiss={dismiss}
+      />
       {contextMenu.node}
     </main>
   );
 }
 
-function RouteSurface({
-  children,
-  reduced,
-  depth,
-  reveal,
-}: {
-  children: import("react").ReactNode;
-  reduced: boolean;
-  depth: number;
-  reveal?: import("react").RefObject<HTMLDivElement | null>;
-}) {
-  const present = useIsPresent();
-  return (
-    <motion.div
-      className="page-content"
-      inert={!present}
-      aria-hidden={!present}
-      ref={reveal}
-      style={{ zIndex: depth }}
-      initial={{ y: reduced ? 0 : 14, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      exit={{
-        opacity: 0,
-        transition: { duration: reduced ? 0.12 : 0.1, ease: "easeIn" },
-      }}
-      transition={{
-        y: spring(0.34, 0.9),
-        opacity: { duration: 0.12, ease: "easeOut" },
-      }}
-    >
-      {children}
-    </motion.div>
-  );
-}

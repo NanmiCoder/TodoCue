@@ -1,0 +1,114 @@
+.outlook-calendar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  line-height: 1.45;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  --outlook-line: color-mix(in srgb, currentColor 14%, transparent);
+  --outlook-tint: color-mix(in srgb, currentColor 6%, transparent);
+}
+.outlook-calendar p,
+.outlook-calendar small,
+.outlook-file span,
+.outlook-actions span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.outlook-calendar button,
+.outlook-switch,
+.outlook-actions,
+.outlook-file,
+.outlook-check,
+.outlook-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.outlook-calendar button {
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  font-weight: 550;
+}
+.outlook-switch,
+.outlook-file button,
+.outlook-calendar button:enabled:hover {
+  background: var(--outlook-tint);
+}
+.outlook-switch {
+  padding: 3px;
+  gap: 3px;
+  border-radius: var(--r-md);
+}
+.outlook-switch button {
+  flex: 1;
+}
+.outlook-switch button[aria-pressed="true"],
+.outlook-calendar .outlook-primary {
+  background: var(--graphite);
+  color: #fff;
+}
+.outlook-calendar button[aria-pressed="true"]:enabled:hover,
+.outlook-calendar .outlook-primary:enabled:hover {
+  background: color-mix(in srgb, var(--graphite) 86%, white);
+}
+.outlook-warning {
+  border-inline-start: 3px solid var(--orange);
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+}
+.outlook-actions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.outlook-actions span {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+.outlook-list {
+  min-height: 72px;
+  max-height: 360px;
+  overflow: auto;
+  border-block: 1px solid var(--outlook-line);
+  scrollbar-width: thin;
+}
+.outlook-row {
+  padding: 10px 6px;
+}
+.outlook-row + .outlook-row {
+  border-top: 1px solid var(--outlook-line);
+}
+.outlook-calendar label {
+  cursor: pointer;
+}
+.outlook-calendar input[type="checkbox"] {
+  flex-shrink: 0;
+  accent-color: var(--orange);
+  margin: 2px;
+}
+.outlook-row > span,
+.outlook-row .outlook-check {
+  flex: 1;
+}
+.outlook-row strong,
+.outlook-row small {
+  display: block;
+}
+.outlook-row strong {
+  font-weight: 550;
+}
+.outlook-row .outlook-notes {
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.outlook-calendar [role="status"]:empty {
+  display: none;
+}

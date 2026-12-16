@@ -3,6 +3,7 @@ import type { Board } from "@todocue/client";
 import type { PeriodicReminder, RuntimeEvent } from "@todocue/shared";
 import { client, reconnectRuntime, subscribe, type ConnectionState } from "./bridge.js";
 import { latestBoard } from "./model.js";
+import { platform } from "./platform.js";
 
 export function useRuntime(onEvent?: (event: RuntimeEvent) => void) {
   const [board, setBoard] = useState<Board | null>(null);
@@ -87,15 +88,18 @@ export function useRuntime(onEvent?: (event: RuntimeEvent) => void) {
       .catch((error) => {
         if (!stopped) setError(String(error));
       });
-    const timer = setInterval(() => {
-      if (online) void refresh.current();
-    }, 30000);
+    const refreshVisible = () => {
+      if (online && (platform !== "windows" || !document.hidden)) void refresh.current();
+    };
+    const timer = setInterval(refreshVisible, 30000);
+    if (platform === "windows") document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       stopped = true;
       epoch++;
       dispose?.();
       clearTimeout(refreshTimer);
       clearInterval(timer);
+      if (platform === "windows") document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, []);
   return {

@@ -34,7 +34,8 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
   const text = (zh: string, english: string) => en ? english : zh;
   const [tab, setTab] = useState("general");
   const contentRef = useRef<HTMLDivElement>(null);
-  const [recording, setRecording] = useState(false);
+  type Binding = "shortcut" | "captureShortcut" | "selectionShortcut";
+  const [recording, setRecording] = useState<Binding | null>(null);
   const [status, setStatus] = useState<SettingsStatus | null>(null);
   const [statusFailed, setStatusFailed] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -132,7 +133,7 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
   const dataPath = doctor?.home ?? "";
   const sections = [
     { id: "general", label: text("通用", "General"), icon: MixerHorizontalIcon },
-    { id: "notch", label: text("刘海", "Notch"), icon: DesktopIcon },
+    { id: "notch", label: platform === "windows" ? text("常驻", "Desktop") : text("刘海", "Notch"), icon: DesktopIcon },
     { id: "notifications", label: text("通知", "Alerts"), icon: BellIcon },
     // Apple Calendar / Reminders sync exists only on macOS (EventKit, via the host's helper).
     ...(platform === "macos" ? [{ id: "sync", label: text("同步", "Sync"), icon: CalendarIcon }] : []),
@@ -140,7 +141,7 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
   ];
   return <section className="settings-theme settings-page tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden" aria-label={text("偏好设置", "Preferences")}>
     <Tabs.Root value={tab} onValueChange={value => {
-      setTab(value); setRecording(false); setMessage(null);
+      setTab(value); setRecording(null); setMessage(null);
       if (contentRef.current) contentRef.current.scrollTop = 0;
     }} className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
       <Tabs.List aria-label={text("设置分类", "Settings categories")} className={`settings-tabs tw:mx-4 tw:mt-1 tw:grid ${sections.length > 4 ? "tw:grid-cols-5" : "tw:grid-cols-4"} tw:gap-1 tw:border-b tw:border-(--s-line)`}>
@@ -158,28 +159,39 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
               </SettingField>
               <WidthSlider value={settings.width} en={en} saving={saving} onCommit={width => void persist({ width })} />
               <div className="tw:border-t tw:border-(--s-line)" />
-              <SettingField label={text("全局快捷键", "Global shortcut")} hint={recording ? text("按下组合键，Esc 取消。", "Press a key combination. Esc cancels.") : text("从任何 App 唤出或收起 TodoCue。", "Show or hide TodoCue from any app.")}>
+              {([
+                ["shortcut", text("全局快捷键", "Global shortcut"), text("从任何 App 唤出或收起 TodoCue。", "Show or hide TodoCue from any app.")],
+                ["captureShortcut", text("快速录入", "Quick capture"), text("随时打开智能录入，预览后再创建。", "Open capture from anywhere and review before saving.")],
+                ["selectionShortcut", text("录入选中文字", "Capture selection"), text("只在按键时读取选区，不改剪贴板。应用不支持时手动粘贴。", "Reads the selection only on demand. If unsupported, paste manually. Clipboard stays untouched.")],
+              ] as const).filter(([field]) => field === "shortcut" || platform === "windows").map(([field, label, hint]) => {
+                const listening = recording === field;
+                const binding = settings[field];
+                return <SettingField key={field} label={label} hint={listening ? text("按下组合键，Esc 取消。", "Press a key combination. Esc cancels.") : hint}>
                 {id => <div className="tw:flex tw:items-center tw:gap-2">
-                  <SettingsButton id={id} aria-describedby={`${id}-hint`} disabled={saving} className={`tw:min-h-10 tw:flex-1 ${recording ? "is-recording" : ""}`}
-                    aria-label={recording ? text("正在录制快捷键", "Listening for a shortcut") : settings.shortcut ? `${text("全局快捷键", "Global shortcut")}: ${formatShortcut(settings.shortcut)}` : text("录制快捷键", "Record shortcut")}
+                  <SettingsButton id={id} aria-describedby={`${id}-hint`} disabled={saving} className={`tw:min-h-10 tw:flex-1 ${listening ? "is-recording" : ""}`}
+                    aria-label={`${label}: ${listening ? text("正在录制快捷键", "Listening for a shortcut") : binding ? formatShortcut(binding) : text("录制快捷键", "Record shortcut")}`}
                     onClick={event => {
                       event.currentTarget.focus();
                       void focusPanel().catch(error => onError(String(error)));
-                      setRecording(value => !value);
-                    }} onBlur={() => setRecording(false)} onKeyDown={event => {
-                      if (!recording) return;
+                      setRecording(listening ? null : field);
+                    }} onBlur={() => setRecording(null)} onKeyDown={event => {
+                      if (!listening) return;
                       event.preventDefault(); event.stopPropagation();
-                      if (event.key === "Escape") { setRecording(false); return; }
+                      if (event.key === "Escape") { setRecording(null); return; }
                       if (!["Meta", "Control", "Alt", "Shift"].includes(event.key) && (event.metaKey || event.ctrlKey || event.altKey)) {
                         const shortcut = [event.metaKey ? "Super" : null, event.ctrlKey ? "Control" : null, event.altKey ? "Alt" : null, event.shiftKey ? "Shift" : null, event.code].filter(Boolean).join("+");
-                        setRecording(false); void persist({ shortcut });
+                        setRecording(null); void persist({ [field]: shortcut });
                       }
                     }}>
-                    <span className="tw:font-mono tw:break-all">{recording ? text("正在录制…", "Listening…") : settings.shortcut ? formatShortcut(settings.shortcut) : text("录制快捷键", "Record shortcut")}</span>
+                    <span className="tw:font-mono tw:break-all">{listening ? text("正在录制…", "Listening…") : binding ? formatShortcut(binding) : text("录制快捷键", "Record shortcut")}</span>
                   </SettingsButton>
-                  {settings.shortcut && <button type="button" disabled={saving} className="tw:shrink-0 tw:px-1 tw:text-[11px] tw:text-(--s-muted)" onClick={() => void persist({ shortcut: null })}>{text("清除", "Clear")}</button>}
+                  {binding && <button type="button" disabled={saving} aria-label={`${text("清除", "Clear")} ${label}`} className="tw:shrink-0 tw:px-1 tw:text-[11px] tw:text-(--s-muted)" onClick={() => void persist({ [field]: null })}>{text("清除", "Clear")}</button>}
                 </div>}
-              </SettingField>
+              </SettingField>;
+              })}
+              {platform === "windows" && <SettingField label={text("工具箱快捷键", "Toolbox shortcut")} hint={text("仅面板打开时生效。", "Active only while the panel is open.")}>
+                {id => <SettingSelect id={id} value={settings.commandKey} disabled={saving} options={["k", "j", "l"].map(value => ({ value, label: `Ctrl+${value.toUpperCase()}` }))} onChange={value => void persist({ commandKey: value as DesktopSettings["commandKey"] })} />}
+              </SettingField>}
               <SettingSwitch label={text("登录时启动", "Open at login")} hint={native ? text("登录电脑后，TodoCue 自动就位。", "Ready when you sign in to your computer.") : text("在桌面 App 中设置。", "Available in the desktop app.")} checked={settings.autostart} disabled={!native || saving} onChange={autostart => void persist({ autostart })} />
               <SettingSwitch label={text("离开电脑也算休息", "Time away counts as a break")} hint={native ? text("离开电脑 5 分钟以上，“从上次完成算起”的提醒会当作你已经起身，并重新计时。只读取多久没碰键盘鼠标，不读内容。", "Five minutes or more away from the computer counts as having stood up for “from your last break” reminders, and the timer restarts. Only the time since the last input is read, never what you type.") : text("在桌面 App 中设置。", "Available in the desktop app.")} checked={settings.awayCountsAsBreak} disabled={!native || saving} onChange={awayCountsAsBreak => void persist({ awayCountsAsBreak })} />
             </fieldset>
@@ -194,7 +206,7 @@ export function SettingsPage({ settings, setSettings, online, onError, onReconne
             <div className="tw:mb-6 tw:flex tw:items-start tw:gap-3">
               <div className="tw:grid tw:size-10 tw:shrink-0 tw:place-items-center tw:rounded-xl tw:bg-(--s-fill) tw:text-(--s-accent)"><BellIcon width={20} height={20} /></div>
               <div className="tw:min-w-0 tw:flex-1 tw:pt-0.5" role="status">
-                <h3 className="tw:mb-1.5 tw:text-sm tw:font-semibold">{!online ? text("等待连接", "Waiting for connection") : statusFailed ? text("暂时无法读取", "Could not read status") : status ? { granted: text("通知已开启", "Notifications are on"), denied: text("通知已关闭", "Notifications are off"), invisible: text("已授权，但不会显示", "Allowed, but nothing will show"), unknown: text("等待授权", "Permission unknown"), unsupported: text("通知暂不可用", "Notifications unavailable") }[status.state] : text("正在检查…", "Checking…")}</h3>
+                <h3 className="tw:mb-1.5 tw:text-sm tw:font-semibold">{!online ? text("等待连接", "Waiting for connection") : statusFailed ? text("暂时无法读取", "Could not read status") : status ? { granted: text("通知已开启", "Notifications are on"), denied: text("通知已关闭", "Notifications are off"), invisible: text("已授权，但不会显示", "Allowed, but nothing will show"), unknown: platform === "windows" ? text("无法确认状态", "Status unknown") : text("等待授权", "Permission unknown"), unsupported: text("通知暂不可用", "Notifications unavailable") }[status.state] : text("正在检查…", "Checking…")}</h3>
                 {!status && !statusFailed && online ? <div className="settings-skeleton tw:h-8 tw:rounded-md" /> : <p className={hintClass}>{!online ? text("重新连接后可以检查通知权限。", "Reconnect to check notification permissions.") : statusFailed ? text("请重试，或打开系统设置检查权限。", "Retry, or check permissions in system settings.") : status?.reason}</p>}
               </div>
             </div>

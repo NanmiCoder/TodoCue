@@ -1,0 +1,54 @@
+.reminder-policy,
+.reminder-policy fieldset,
+.reminder-policy section {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.reminder-policy fieldset,
+.reminder-policy section,
+.reminder-policy .rp-privacy {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--rim);
+  padding: 10px 0 2px;
+}
+.reminder-policy fieldset:first-child { border: 0; padding-top: 0; }
+.reminder-policy h3 { margin: 0; font-size: var(--fs-base); }
+.reminder-policy .rp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reminder-policy button,
+.reminder-policy input:not([type="checkbox"]) {
+  font: inherit;
+  color: var(--text);
+  min-width: 0;
+  max-width: 100%;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  border: 1px solid var(--rim);
+  border-radius: var(--r-sm);
+  padding: 5px 8px;
+}
+.reminder-policy input:not([type="checkbox"]) { flex: 1 1 auto; }
+.reminder-policy input[type="checkbox"] { accent-color: var(--orange); }
+.reminder-policy button { cursor: pointer; }
+.reminder-policy .rp-row > button:first-child,
+.reminder-policy .rp-row > button:first-child + button { flex: 1; }
+.reminder-policy button:enabled:hover { background: color-mix(in srgb, var(--orange) 13%, transparent); }
+.reminder-policy button:disabled { cursor: default; opacity: .55; }
+.reminder-policy :is(input, button):focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+.reminder-policy small,
+.reminder-policy time,
+.reminder-policy .rp-status { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.reminder-policy .rp-status[data-quiet="true"],
+.reminder-policy [role="alert"] { color: var(--orange); }
+.reminder-policy .rp-task { display: flex; justify-content: space-between; gap: 8px; }
+.reminder-policy .rp-task span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.reminder-policy .rp-task time { flex: none; }
+.rp-privacy span small { display: block; margin-top: 2px; font-size: 11px; opacity: .7; }

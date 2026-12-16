@@ -37,7 +37,7 @@
 | 位置 | 内容 |
 | --- | --- |
 | `apps/desktop/src` | 今日/即将到来/全部、详情、表单、日历、历史、周期提醒、附件、设置（含 macOS「同步」）、刘海，以及共享 token、图标、日期、草稿和拖动逻辑 |
-| `apps/desktop/src-tauri/src/lib.rs`、`platform.rs` | Tauri 窗口、托盘、快捷键、尺寸记忆、玻璃、显示器定位、原生鼠标/焦点接入 |
+| `apps/desktop/src-tauri/src/lib.rs`、`commands.rs`、`panel.rs`、`notch.rs`、`tray.rs`、`routing.rs`、`settings.rs`、`platform.rs` | Tauri 窗口、托盘、快捷键、尺寸记忆、玻璃、显示器定位、原生鼠标/焦点接入 |
 | `apps/desktop/src-tauri/src/runtime.rs`、`packages/client` | 宿主代理 REST/SSE，token 保持在宿主；便携类型化客户端；原 server 客户端保留 `fromHome()` 兼容入口 |
 | `packages/cli/src/windows-service.ts`、`windows-integration.ts` | 当前用户后台计划任务、自定义目录登记、服务升级/停止/卸载、CLI 与 PATH 管理 |
 | `apps/desktop/src-tauri/src/bin`、`windows_home.rs` | CLI 转发、后台进程监督、Windows 通知、按目录标识路由冷/热启动 |

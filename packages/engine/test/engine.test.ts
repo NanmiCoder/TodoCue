@@ -25,6 +25,21 @@ describe("tasks", () => {
     expect(updated.scheduledAt).toBe("2026-09-08T07:00:00.000Z");
   });
 
+  it("matches LIKE wildcards in a search literally", () => {
+    const { engine } = makeEngine();
+    engine.createTask({ title: "完成 50% 进度" });
+    engine.createTask({ title: "500 元报销" });
+    engine.createTask({ title: "a_b", notes: "back\\slash" });
+    engine.createTask({ title: "axb" });
+    const titles = (q: string) => engine.listTasks({ q }).map((task) => task.title).sort();
+    expect(titles("50%")).toEqual(["完成 50% 进度"]);
+    expect(titles("_")).toEqual(["a_b"]);
+    expect(titles("a_b")).toEqual(["a_b"]);
+    expect(titles("%")).toEqual(["完成 50% 进度"]);
+    expect(titles("\\")).toEqual(["a_b"]);
+    expect(titles("50")).toEqual(["500 元报销", "完成 50% 进度"]);
+  });
+
   it("enforces version checks", () => {
     const { engine } = makeEngine();
     const { task } = engine.createTask({ title: "a" });
@@ -206,6 +221,15 @@ describe("series", () => {
     ]);
   });
 
+  it("orders a day's plans as a timeline within a priority: timed by time, then date-only", () => {
+    const { engine } = makeEngine({ now: "2026-09-07T10:00:00.000Z" }); // 18:00 Asia/Shanghai
+    engine.createTask({ title: "整理", scheduledDate: "2026-09-07" });
+    engine.createTask({ title: "评审", scheduledAt: "2026-09-07T16:30" });
+    engine.createTask({ title: "晨跑", scheduledAt: "2026-09-07T07:00" });
+    engine.createTask({ title: "回电", priority: "high", scheduledDate: "2026-09-07" });
+    expect(engine.todayView().items.map((item) => item.task.title)).toEqual(["回电", "晨跑", "评审", "整理"]);
+  });
+
   it("weekly rules generate only chosen weekdays; reschedule and skip affect one instance", () => {
     const { engine } = makeEngine(); // 2026-09-07 is a Monday
     const { series, tasks } = engine.createSeries({ title: "健身", rule: { kind: "weekly", weekdays: [1, 3] } });
@@ -297,8 +321,8 @@ describe("scheduler", () => {
   it("a task deleted while an earlier reminder is being delivered is skipped, not a crash", async () => {
     const { engine, clock, notifier, scheduler } = makeEngine();
     const first = engine.createTask({ title: "first", reminderAt: "2026-09-07T09:10" }).task;
-    const second = engine.createTask({ title: "second", reminderAt: "2026-09-07T09:10" }).task;
-    const third = engine.createTask({ title: "third", reminderAt: "2026-09-07T09:10" }).task;
+    const second = engine.createTask({ title: "second", reminderAt: "2026-09-07T09:10:01" }).task;
+    const third = engine.createTask({ title: "third", reminderAt: "2026-09-07T09:10:02" }).task;
     clock.set("2026-09-07T01:10:05.000Z");
     const deliver = notifier.deliver.bind(notifier);
     let deleted = false;

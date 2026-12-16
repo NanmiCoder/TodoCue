@@ -1,13 +1,15 @@
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Placement {
     #[default]
     Top,
     Left,
     Right,
+    #[cfg(windows)]
+    Bottom,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +44,7 @@ pub struct Display {
 /// A successful read replaces `cache`; a failed one falls back to the last success so a transient
 /// failure (a main thread busy with a display reconfiguration) does not abort placing the notch.
 /// With nothing cached yet the error stands.
+#[cfg(any(target_os = "macos", test))]
 pub fn or_last_known<T: Clone>(
     read: Result<Vec<T>, String>,
     cache: &std::sync::Mutex<Option<Vec<T>>>,

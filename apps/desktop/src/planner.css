@@ -1,0 +1,117 @@
+.planner {
+  --planner-soft: color-mix(in srgb, var(--text) 6%, transparent);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.planner > section,
+.planner-settings fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+  border: 0;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--rim);
+}
+.planner h3,
+.planner-settings label,
+.planner-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.planner h3 {
+  flex-wrap: wrap;
+  font-size: var(--fs-base);
+}
+.planner h4 {
+  font-size: var(--fs-sm);
+  margin: 5px 0 0;
+}
+.planner small,
+.planner h3 span,
+.planner h3 label {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+.planner summary {
+  cursor: pointer;
+  padding: 3px 0;
+}
+.planner summary svg {
+  vertical-align: text-bottom;
+  margin-right: 4px;
+}
+.planner [role="status"]:empty {
+  display: none;
+}
+.planner-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.planner-days button,
+.planner-action,
+.planner input[type="number"],
+.planner-settings input[type="time"] {
+  color: var(--text);
+  background: var(--planner-soft);
+  padding: 5px 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.planner-days button {
+  padding-inline: 0;
+}
+.planner-days [aria-pressed="true"],
+.planner-action:hover:not(:disabled),
+.planner-title:hover {
+  background: color-mix(in srgb, var(--orange) 18%, transparent);
+}
+.planner-days [aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--orange);
+}
+.planner input[type="number"] {
+  margin-left: 5px;
+  width: 70px;
+}
+.planner input[type="checkbox"],
+.planner progress {
+  accent-color: var(--orange);
+}
+.planner progress {
+  width: 100%;
+  height: 7px;
+  border: 0;
+}
+.planner-capacity strong {
+  font-size: var(--fs-xl);
+}
+.planner-overload {
+  color: color-mix(in srgb, var(--orange) 70%, var(--text));
+  font-weight: 600;
+}
+.planner-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.planner-list li + li {
+  border-top: 1px solid var(--planner-soft);
+}
+.planner-title {
+  text-align: start;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 6px 3px;
+  border-radius: var(--r-xs);
+}

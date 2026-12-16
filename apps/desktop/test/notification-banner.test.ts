@@ -45,7 +45,49 @@ describe("notification strip", () => {
     const mac = notificationBanner(doctor({ authorization: "denied" }), zh)!;
     expect(mac).toMatchObject({ kind: "denied", severity: "error", action: { type: "openSettings", label: "打开系统设置" } });
     expect(mac.message).not.toMatch(/专注助手/);
-    expect(notificationBanner(doctor({ authorization: "denied" }), win)!.message).toMatch(/专注助手/);
+    const legacy = notificationBanner(doctor({ authorization: "denied" }), win)!;
+    expect(legacy.message).toMatch(/总开关和 TodoCue/);
+    expect(legacy.message).not.toMatch(/专注助手|勿扰/);
+    expect(legacy.action?.type).toBe("openSettings");
+  });
+
+  it("allows a first Windows notification before a per-app setting exists", () => {
+    const report = doctor({ authorization: "unknown", detail: "SettingNotFound", registered: true });
+    const status = notificationStatus(report.notifier, "windows", "zh-CN");
+    expect(status.state).toBe("unknown");
+    expect(status.reason).toContain("试发");
+    expect(status.actions.test).toBe(true);
+    expect(notificationBanner(report, { platform: "windows", language: "zh-CN" })).toBeNull();
+  });
+
+  it.each([
+    ["DisabledForApplication", "开启 TodoCue", "Turn on TodoCue", true],
+    ["DisabledForUser", "开启通知总开关", "main Notifications switch", true],
+    ["DisabledByGroupPolicy", "联系管理员", "administrator", false],
+    ["DisabledByManifest", "重新安装", "Reinstall TodoCue", false],
+  ] as const)("explains %s before offering a retry and only offers relevant actions", (detail, chinese, english, openSettings) => {
+    const report = doctor({ authorization: "denied", detail, registered: true, visible: false }, { failed: 3 });
+    for (const [language, expected] of [["zh-CN", chinese], ["en", english]] as const) {
+      const status = notificationStatus(report.notifier, "windows", language);
+      const banner = notificationBanner(report, { platform: "windows", language })!;
+      expect(status.state).toBe("denied");
+      expect(status.reason).toContain(expected);
+      expect(status.actions).toEqual({ request: false, openSettings, test: false });
+      expect(banner).toMatchObject({ kind: "denied", severity: "error", message: status.reason });
+      expect(banner.action?.type ?? null).toBe(openSettings ? "openSettings" : null);
+      expect(requestResultLabel({ authorization: "denied", detail, needsSystemSettings: openSettings }, "windows", language)).toBe(status.reason);
+    }
+  });
+
+  it("never suggests macOS permission prompts or fallback for a Windows helper", () => {
+    const unknown = doctor({ authorization: "notDetermined" });
+    expect(notificationBanner(unknown, win)).toBeNull();
+    expect(notificationStatus(unknown.notifier, "windows", "en").actions).toEqual({ request: false, openSettings: true, test: true });
+    const missing = doctor({ available: false, authorization: "unknown", degraded: true });
+    const banner = notificationBanner(missing, win)!;
+    expect(banner).toMatchObject({ kind: "degraded", severity: "error", action: null });
+    expect(banner.message).toContain("重启 TodoCue");
+    expect(notificationStatus(missing.notifier, "windows", "en").actions).toEqual({ request: false, openSettings: false, test: false });
   });
 
   it("says so when notifications are allowed but nothing would show", () => {
@@ -54,7 +96,7 @@ describe("notification strip", () => {
     expect(none.message).toContain("样式为“无”");
     const off = notificationBanner(doctor({ visible: false, alertStyle: null }), win)!;
     expect(off.kind).toBe("invisible");
-    expect(off.message).toContain("通知被关了");
+    expect(off.message).toContain("Windows 设置 › 系统 › 通知");
     // The fault is the person's setting, so it never hides behind a denied/undetermined strip.
     expect(notificationBanner(doctor({ authorization: "denied", visible: false }), zh)!.kind).toBe("denied");
   });
@@ -156,7 +198,7 @@ describe("settings wording", () => {
     expect(status.state).toBe("invisible");
     expect(status.reason).toContain("样式为“无”");
     expect(status.actions).toEqual({ request: false, openSettings: true, test: true });
-    expect(notificationStatus(notifier({ visible: false }), "windows", "en").reason).toMatch(/off in Windows Settings/);
+    expect(notificationStatus(notifier({ visible: false }), "windows", "en").reason).toContain("Notifications and TodoCue in Windows Settings");
   });
   it("shows the alert style when it is known", () => {
     expect(notificationStatus(notifier({ alertStyle: "banner", visible: true }), "macos", "zh-CN")).toMatchObject({ state: "granted", reason: "已授权，通知样式：横幅" });
@@ -176,6 +218,8 @@ describe("settings wording", () => {
     expect(testResultLabel({ ok: true, channel: "helper" }, "zh-CN")).toMatch(/已提交给系统.*专注模式和通知样式/);
     expect(testResultLabel({ ok: true, channel: "helper" }, "en")).toMatch(/Handed to the system.*Focus/);
     expect(testResultLabel({ ok: true, channel: "helper" }, "zh-CN")).not.toMatch(/送达/);
+    expect(testResultLabel({ ok: true, channel: "windows-toast" }, "zh-CN")).toMatch(/已提交给 Windows.*通知中心.*横幅.*勿扰/);
+    expect(testResultLabel({ ok: true, channel: "helper" }, "en", "windows")).toMatch(/Submitted to Windows.*Notification Center.*Do not disturb/);
   });
   it("reports re-queued reminders after a successful request", () => {
     expect(requestResultLabel({ authorization: "authorized", needsSystemSettings: false, requeued: 2 }, "macos", "zh-CN")).toBe("已授权，正在重新发送 2 条没送达的提醒");

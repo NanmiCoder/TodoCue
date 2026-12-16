@@ -10,6 +10,7 @@ import type { SqliteDatabase } from "./db.js";
 import type { Clock } from "./time.js";
 import { assertTimezone, localDateOf, toUtcIso } from "./time.js";
 import type { NotificationSink } from "./notifier.js";
+import { notificationContent, reminderPolicyState } from "./reminderPolicy.js";
 
 // State is persisted separately from the response-only summary and current-instance expansion.
 type Rule = Omit<PeriodicReminder, "summary" | "state" | "currentOccurrence">;
@@ -17,6 +18,23 @@ type Emit = (type: EventType, id: string, related?: Record<string, string>) => v
 const iso = (millis: number) => toUtcIso(new Date(millis));
 const millis = (value: string) => new Date(value).getTime();
 const OPEN = new Set<PeriodicOccurrence["delivery"]>(["scheduled", "offered", "claimed", "displayed", "submitted"]);
+const OFFER_MS = 3_000;
+
+function englishPeriodicSummary(rule: Rule): string {
+  const weekdays = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const days = rule.weekdays.length === 7 ? "Daily" : rule.weekdays.map((day) => weekdays[day]).join(", ");
+  const windows = rule.windows.map((window) => `${window.start}–${window.end}`).join(", ");
+  const summary = `${days} · ${windows} · Every ${rule.intervalMinutes} min`;
+  if (rule.mode === "fixed") return summary;
+  const followUp = rule.followUpMinutes > 0 ? `; asks again after ${rule.followUpMinutes} min if unanswered` : "";
+  return `${summary} (restarts on completion${followUp})`;
+}
+
+function deliveryDeadline(occurrence: PeriodicOccurrence): number {
+  if (occurrence.delivery === "offered") return millis(occurrence.offeredAt!) + OFFER_MS;
+  if (occurrence.delivery === "claimed") return millis(occurrence.claimedAt!) + (occurrence.channel === "notch" ? 10_000 : 30_000);
+  return Infinity;
+}
 
 /** Resolve a wall-clock slot once; skip gaps and choose the first offset in a fold. */
 function wallTime(date: string, minute: number, timezone: string): number | null {
@@ -88,7 +106,10 @@ export function nextPeriodicAt(config: PeriodicConfig, after: Date): string {
 
 export class PeriodicStore {
   private events: Parameters<Emit>[] = [];
+  private lastCleanupDate: string | null = null;
+  private reminderHome?: string;
   constructor(private db: SqliteDatabase, private clock: Clock, private timezone: string, private emit: Emit) {}
+  setReminderHome(home: string): void { this.reminderHome = home; }
   private now() { return this.clock.now(); }
   private nowIso() { return toUtcIso(this.now()); }
   private transaction<T>(fn: () => T): T {
@@ -135,9 +156,12 @@ export class PeriodicStore {
           && ["displayed", "submitted", "claimed", "offered"].includes(currentOccurrence.delivery) ? "waiting" : "scheduled" };
   }
   get(id: string): PeriodicReminder { return this.expand(this.raw(id)); }
-  list(query?: string): PeriodicReminder[] {
+  private rules(): Rule[] {
     const rows = this.db.prepare("SELECT data FROM periodic_reminders ORDER BY id").all() as { data: string }[];
-    return rows.map((r) => this.expand(this.hydrate(r.data))).filter((r) => !query || r.title.toLowerCase().includes(query.toLowerCase()));
+    return rows.map((row) => this.hydrate(row.data));
+  }
+  list(query?: string): PeriodicReminder[] {
+    return this.rules().map((rule) => this.expand(rule)).filter((rule) => !query || rule.title.toLowerCase().includes(query.toLowerCase()));
   }
   history(id: string): PeriodicOccurrence[] {
     this.raw(id);
@@ -248,11 +272,38 @@ export class PeriodicStore {
     rule.nextFireAt = occurrence.fireAt;
   }
   /** A habit cue that was shown and ignored: ask again, a few times, instead of going quiet. */
-  private followUpDue(rule: Rule, occurrence: PeriodicOccurrence): boolean {
+  private followUpAt(rule: Rule, occurrence: PeriodicOccurrence): number {
     return rule.mode === "after_completion" && rule.followUpMinutes > 0 && occurrence.result === "pending"
       && (occurrence.delivery === "displayed" || occurrence.delivery === "submitted")
-      && (occurrence.followUps ?? 0) < PERIODIC_MAX_FOLLOW_UPS && periodicIsActive(rule, this.now())
-      && this.now().getTime() - millis(occurrence.fireAt) >= rule.followUpMinutes * 60_000;
+      && (occurrence.followUps ?? 0) < PERIODIC_MAX_FOLLOW_UPS
+      ? millis(occurrence.fireAt) + rule.followUpMinutes * 60_000 : Infinity;
+  }
+  nextWakeAtMs(): number {
+    const now = this.now();
+    let next = Infinity;
+    for (const rule of this.rules()) {
+      if (!rule.enabled) continue;
+      const local = DateTime.fromJSDate(now, { zone: rule.timezone });
+      const today = local.toISODate()!;
+      const activeDay = rule.weekdays.includes(local.weekday);
+      if (rule.stateDate !== today && activeDay) return now.getTime();
+      next = Math.min(next, local.plus({ days: 1 }).startOf("day").toMillis());
+      if (rule.pausedOn === today) continue;
+      if (rule.nextFireAt) next = Math.min(next, millis(rule.nextFireAt));
+      else if (!rule.currentOccurrenceId) return now.getTime();
+      if (!rule.currentOccurrenceId) continue;
+      const occurrence = this.occurrence(rule.currentOccurrenceId);
+      if (occurrence.result !== "pending") continue;
+      next = Math.min(next, deliveryDeadline(occurrence));
+      const followUp = Math.max(now.getTime(), this.followUpAt(rule, occurrence));
+      if (followUp >= next || !activeDay) continue;
+      if (periodicIsActive(rule, new Date(followUp))) next = followUp;
+      else {
+        const window = activeSegments(rule, today).find((segment) => segment.start > followUp);
+        if (window) next = Math.min(next, window.start);
+      }
+    }
+    return next;
   }
   /**
    * The user was away from the computer: for habit rules that is the break the cue asks for.
@@ -262,8 +313,8 @@ export class PeriodicStore {
     PeriodicAwayInput.parse(input);
     return this.transaction(() => {
       const reset: string[] = [];
-      for (const item of this.list()) {
-        const rule = this.raw(item.id), today = localDateOf(this.now(), rule.timezone);
+      for (const rule of this.rules()) {
+        const today = localDateOf(this.now(), rule.timezone);
         if (rule.mode !== "after_completion" || !rule.enabled || rule.pausedOn === today
           || this.newActiveDay(rule) || !periodicIsActive(rule, this.now())) continue;
         const occurrence = rule.currentOccurrenceId ? this.occurrence(rule.currentOccurrenceId) : null;
@@ -295,8 +346,10 @@ export class PeriodicStore {
   claim(id: string, input: { occurrenceId: string; round: number; token: string }): PeriodicReminder {
     return this.transaction(() => {
       const { rule, occurrence } = this.current(id, input.occurrenceId, input.round);
+      const policy = reminderPolicyState(this.reminderHome, this.now());
+      if (policy.busy || policy.privacy) throw TodoCueError.invalidState("本次提醒已静默");
       if (occurrence.delivery === "claimed" && occurrence.channel === "notch" && occurrence.claimToken === input.token) return this.expand(rule);
-      if (occurrence.delivery !== "offered" || !occurrence.offeredAt || this.now().getTime() - millis(occurrence.offeredAt) >= 3000
+      if (occurrence.delivery !== "offered" || !occurrence.offeredAt || this.now().getTime() >= deliveryDeadline(occurrence)
         || !periodicIsActive(rule, this.now())) throw TodoCueError.invalidState("本次投递已由其他通道处理");
       occurrence.delivery = "claimed"; occurrence.channel = "notch"; occurrence.claimToken = input.token; occurrence.claimedAt = this.nowIso();
       this.saveOccurrence(occurrence); this.save(rule); this.changed(rule); return this.expand(rule);
@@ -323,12 +376,14 @@ export class PeriodicStore {
     rule.currentOccurrenceId = occurrence.id; rule.nextFireAt = nextPeriodicAt(rule, this.now()); this.save(rule);
   }
   /** Offers and channel selection are transactions; OS delivery never holds the database lock. */
-  async tick(notifier: NotificationSink, catchUp = false): Promise<void> {
+  async tick(notifier: NotificationSink, catchUp = false, wakeSince: number | null = null): Promise<void> {
+    const cleanupDate = localDateOf(this.now(), this.timezone);
+    const policy = reminderPolicyState(this.reminderHome, this.now());
     const deliveries = this.transaction(() => {
       const deliver: { rule: Rule; occurrence: PeriodicOccurrence }[] = [];
-      for (const item of this.list()) {
-        const rule = this.raw(item.id), today = localDateOf(this.now(), rule.timezone);
+      for (const rule of this.rules()) {
         if (!rule.enabled) continue;
+        const today = localDateOf(this.now(), rule.timezone);
         if (rule.stateDate !== today && rule.weekdays.includes(DateTime.fromJSDate(this.now()).setZone(rule.timezone).weekday)) {
           const oldOccurrence = rule.currentOccurrenceId ? this.occurrence(rule.currentOccurrenceId) : null;
           const oldSnooze = oldOccurrence?.delivery === "scheduled" && oldOccurrence.round > 1
@@ -350,7 +405,7 @@ export class PeriodicStore {
             this.expireCurrent(rule);
             occurrence = this.newOccurrence(rule, at); rule.currentOccurrenceId = occurrence.id;
           }
-          if (catchUp || this.now().getTime() - millis(at) >= 120_000 || !periodicIsActive(rule, this.now())) {
+          if (policy.busy || catchUp || this.now().getTime() - millis(at) >= 120_000 || !periodicIsActive(rule, this.now())) {
             occurrence.delivery = "missed"; occurrence.result = "expired";
             this.saveOccurrence(occurrence); rule.currentOccurrenceId = null;
             rule.nextFireAt = nextPeriodicAt(rule, this.now());
@@ -358,15 +413,22 @@ export class PeriodicStore {
             occurrence.delivery = "offered"; occurrence.offeredAt = this.nowIso();
             this.saveOccurrence(occurrence);
             rule.nextFireAt = rule.mode === "fixed" ? nextPeriodicAt(rule, this.now()) : null;
-            this.events.push(["periodic.fired", rule.id, { occurrenceId: occurrence.id, round: String(occurrence.round) }]);
+            if (!policy.privacy) this.events.push(["periodic.fired", rule.id, { occurrenceId: occurrence.id, round: String(occurrence.round) }]);
           }
           this.save(rule); this.changed(rule);
         }
         if (!occurrence || occurrence.result !== "pending") continue;
-        if (occurrence.delivery === "claimed" && (catchUp || this.now().getTime() - millis(occurrence.claimedAt!) >= (occurrence.channel === "notch" ? 10_000 : 30_000))) {
+        if (policy.busy && (occurrence.delivery === "offered" || this.now().getTime() >= this.followUpAt(rule, occurrence))) {
+          occurrence.delivery = "missed";
+          this.rearmFailed(rule, occurrence); this.changed(rule);
+          continue;
+        }
+        if (wakeSince !== null && (occurrence.delivery === "offered" || occurrence.delivery === "claimed") &&
+          occurrence.offeredAt && millis(occurrence.offeredAt) > wakeSince && this.now().getTime() < deliveryDeadline(occurrence)) continue;
+        if (occurrence.delivery === "claimed" && (catchUp || this.now().getTime() >= deliveryDeadline(occurrence))) {
           occurrence.delivery = "failed"; occurrence.lastError = "Claimed delivery interrupted before receipt";
           this.rearmFailed(rule, occurrence); this.changed(rule);
-        } else if (occurrence.delivery === "offered" && (catchUp || this.now().getTime() - millis(occurrence.offeredAt!) >= 3000)) {
+        } else if (occurrence.delivery === "offered" && (catchUp || this.now().getTime() >= deliveryDeadline(occurrence))) {
           if (!periodicIsActive(rule, this.now()) || catchUp) {
             occurrence.delivery = "missed"; this.rearmFailed(rule, occurrence); this.changed(rule);
           } else {
@@ -380,24 +442,28 @@ export class PeriodicStore {
             && (occurrence.delivery === "displayed" || occurrence.delivery === "submitted")) {
             occurrence.fireAt = this.nowIso(); this.saveOccurrence(occurrence);
           }
-        } else if (this.followUpDue(rule, occurrence)) {
+        } else if (this.now().getTime() >= this.followUpAt(rule, occurrence) && periodicIsActive(rule, this.now())) {
           this.rearm(rule, occurrence, this.now()); occurrence.followUps = (occurrence.followUps ?? 0) + 1;
           this.saveOccurrence(occurrence); this.save(rule); this.changed(rule);
         }
       }
-      const cutoff = iso(this.now().getTime() - 30 * 86400_000);
-      this.db.prepare(`DELETE FROM periodic_occurrences WHERE json_extract(data, '$.result') != 'pending'
-        AND json_extract(data, '$.updatedAt') < ? AND id NOT IN
-          (SELECT json_extract(data, '$.currentOccurrenceId') FROM periodic_reminders WHERE json_extract(data, '$.currentOccurrenceId') IS NOT NULL)`).run(cutoff);
+      if (this.lastCleanupDate !== cleanupDate) {
+        const cutoff = iso(this.now().getTime() - 30 * 86400_000);
+        this.db.prepare(`DELETE FROM periodic_occurrences WHERE json_extract(data, '$.result') != 'pending'
+          AND json_extract(data, '$.updatedAt') < ? AND id NOT IN
+            (SELECT json_extract(data, '$.currentOccurrenceId') FROM periodic_reminders WHERE json_extract(data, '$.currentOccurrenceId') IS NOT NULL)`).run(cutoff);
+      }
       return deliver;
     });
+    this.lastCleanupDate = cleanupDate;
     for (const { rule, occurrence } of deliveries) {
       let channel: string | null = null, error: string | null = null;
       // Revalidate after earlier asynchronous OS deliveries.
       let latest: { rule: Rule; occurrence: PeriodicOccurrence };
       try { latest = this.current(rule.id, occurrence.id, occurrence.round); } catch { continue; }
       if (latest.occurrence.delivery !== "claimed" || latest.occurrence.channel !== "system") continue;
-      if (!periodicIsActive(latest.rule, this.now())) {
+      const currentPolicy = reminderPolicyState(this.reminderHome, this.now());
+      if (currentPolicy.busy || !periodicIsActive(latest.rule, this.now())) {
         this.transaction(() => {
           latest.occurrence.delivery = "missed";
           this.rearmFailed(latest.rule, latest.occurrence); this.changed(latest.rule);
@@ -405,8 +471,9 @@ export class PeriodicStore {
         continue;
       }
       try {
-        channel = await notifier.deliver({ id: `periodic:${rule.id}`, title: latest.rule.title, body: periodicSummary(latest.rule),
-          periodicId: rule.id, occurrenceId: occurrence.id, round: occurrence.round, sound: false, thread: "todocue.periodic" });
+        channel = await notifier.deliver(notificationContent({ id: `periodic:${rule.id}`, title: latest.rule.title, body: periodicSummary(latest.rule),
+          english: { body: englishPeriodicSummary(latest.rule) },
+          periodicId: rule.id, occurrenceId: occurrence.id, round: occurrence.round, sound: false, thread: "todocue.periodic" }, currentPolicy.privacy));
       } catch (e) { error = (e as Error).message; }
       this.transaction(() => {
         let current: { rule: Rule; occurrence: PeriodicOccurrence };

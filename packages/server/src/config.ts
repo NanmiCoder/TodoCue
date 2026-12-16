@@ -9,6 +9,8 @@ export interface RuntimePaths {
   backups: string;
   logs: string;
   logFile: string;
+  /** Why the last start failed (`{at, code, message}`), for the desktop app's offline banner. */
+  startupError: string;
   bin: string;
   token: string;
   connection: string;
@@ -29,6 +31,7 @@ export function runtimePaths(home = resolveHome()): RuntimePaths {
     backups: path.join(home, "backups"),
     logs: path.join(home, "logs"),
     logFile: path.join(home, "logs", "runtime.log"),
+    startupError: path.join(home, "logs", "startup-error.json"),
     bin: path.join(home, "bin"),
     token: path.join(home, "token"),
     connection: path.join(home, "connection.json"),
@@ -71,17 +74,4 @@ export function loadOrCreateToken(paths: RuntimePaths, generate: () => string): 
   return token;
 }
 
-export function writeSecretJson(file: string, data: unknown): void {
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
-  fs.chmodSync(tmp, 0o600);
-  fs.renameSync(tmp, file);
-}
-
-export function readJsonFile<T>(file: string): T | null {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
-  } catch {
-    return null;
-  }
-}
+export { readJsonFile, writeSecretJson } from "@todocue/engine";

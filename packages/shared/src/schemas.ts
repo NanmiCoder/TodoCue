@@ -109,8 +109,23 @@ export const Task = z.object({
   createdAt: InstantUtc,
   updatedAt: InstantUtc,
   attachments: z.array(Attachment).default([]),
+  /** Who created the task when it was not the desktop app: `cli` or `mcp:<client name>`. */
+  origin: z.string().nullable().optional(),
 });
 export type Task = z.infer<typeof Task>;
+
+/** A write made through the CLI or MCP, kept for the desktop's activity page. */
+export const ActivityEntry = z.object({
+  id: z.number().int(),
+  at: InstantUtc,
+  origin: z.string(),
+  action: z.string(),
+  taskId: z.string().nullable(),
+  title: z.string().nullable(),
+});
+export type ActivityEntry = z.infer<typeof ActivityEntry>;
+/** `cli` or `mcp:<client name>` (letters, digits, space, dot, dash, underscore; at most 60). */
+export const ORIGIN_PATTERN = /^(cli|mcp(:[\w .()-]{1,60})?)$/;
 
 export const RecurrenceRule = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("daily") }),
@@ -360,6 +375,7 @@ export const EventType = z.enum([
   "series.created",
   "series.updated",
   "reminder.updated",
+  "focus.updated",
   "day.changed",
   "runtime.started",
 ]);

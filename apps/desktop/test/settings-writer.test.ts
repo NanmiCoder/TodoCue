@@ -14,6 +14,7 @@ function fixture(save: (settings: DesktopSettings) => Promise<void>) {
     language: "en", width: 340, height: 600, notchEnabled: true,
     notchDisplay: null, notchPlacement: "top", quietFullscreen: true, awayCountsAsBreak: true,
     shortcut: null, autostart: false,
+    captureShortcut: null, selectionShortcut: null, commandKey: "k",
   };
   const busy = vi.fn(), failed = vi.fn();
   const write = createSettingsWriter({
@@ -23,6 +24,16 @@ function fixture(save: (settings: DesktopSettings) => Promise<void>) {
 }
 
 describe("settings writes during continuous width input", () => {
+  it("keeps the latest native edge offset and pointer-follow mode on unrelated edits", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const settings = fixture(save);
+    Object.assign(settings.read(), { notchPlacement: "right", notchOffset: 0.76, notchDisplay: null });
+    await settings.write({ width: 400 });
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      notchPlacement: "right", notchOffset: 0.76, notchDisplay: null, width: 400,
+    }));
+  });
+
   it("saves the latest pending input after the in-flight write without overlapping saves", async () => {
     const first = deferred(), last = deferred();
     const save = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise);
