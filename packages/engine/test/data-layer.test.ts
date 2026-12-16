@@ -68,7 +68,7 @@ describe("schema v7 task metadata", () => {
       expect(columns(db, trash).map((column) => column.split(":")[0]), trash)
         .toEqual([...columns(db, live), ...extra].map((column) => column.split(":")[0]));
     }
-    expect(CURRENT_SCHEMA_VERSION).toBe(8);
+    expect(CURRENT_SCHEMA_VERSION).toBe(9);
   });
 });
 

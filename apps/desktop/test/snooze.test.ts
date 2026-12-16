@@ -76,6 +76,25 @@ describe("custom snooze", () => {
     expect(html).toContain(zone);
     expect(html).toContain(language === "en" ? "Date &amp; time" : "指定日期和时间");
     expect(html).toContain(language === "en" ? "Duration" : "延后时长");
-    for (const minutes of [10, 30, 60]) expect(html).toContain(`${minutes} ${language === "en" ? "min" : "分钟后"}`);
+    // The quick choices follow the time of day; the first two are always there.
+    for (const label of language === "en" ? ["In 10 min", "In 1 hour"] : ["10 分钟后", "1 小时后"]) expect(html).toContain(label);
+  });
+});
+
+describe("snooze choices", async () => {
+  const { snoozeChoices } = await import("../src/snooze.js");
+  const zone = "Asia/Shanghai";
+  const at = (hhmm: string) => Date.parse(`2026-09-07T${hhmm}:00+08:00`);
+  it("speaks the moment: lunch in the morning, the end of the day in the afternoon, tomorrow at night", () => {
+    expect(snoozeChoices(at("09:00"), zone, "zh-CN").map((c) => [c.label, c.at])).toEqual([
+      ["10 分钟后", "09:10"], ["1 小时后", "10:00"], ["午饭后", "13:30"], ["下班前", "17:30"],
+    ]);
+    expect(snoozeChoices(at("15:00"), zone, "zh-CN").map((c) => c.label)).toEqual(["10 分钟后", "1 小时后", "下班前", "今晚"]);
+    expect(snoozeChoices(at("21:00"), zone, "zh-CN").map((c) => [c.label, c.until])).toEqual([
+      ["10 分钟后", "2026-09-07T13:10:00.000Z"], ["1 小时后", "2026-09-07T14:00:00.000Z"], ["明早 9 点", "2026-09-08T01:00:00.000Z"],
+    ]);
+  });
+  it("puts the choices this person uses most first", () => {
+    expect(snoozeChoices(at("09:00"), zone, "en", { morning: 5, lunch: 2 }).map((c) => c.key)).toEqual(["morning", "lunch", "10m", "1h"]);
   });
 });

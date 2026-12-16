@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { ZodError, type ZodType } from "zod";
+import { z, ZodError, type ZodType } from "zod";
 import {
   API_PREFIX,
   CreatePeriodicReminderInput,
@@ -27,6 +27,7 @@ import {
   isTodoCueError,
   type DoctorReport,
   type RuntimeEvent,
+  ORIGIN_PATTERN,
 } from "@todocue/shared";
 import type { NotificationSink, Scheduler, TaskEngine } from "@todocue/engine";
 import { getFocusState, getReminderPolicy, isQuietTime } from "@todocue/engine";
@@ -173,6 +174,40 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return payload;
   });
 
+  // ---- origin and activity (CLI / MCP writes) ----
+  /** `cli` or `mcp:<client>` from X-TodoCue-Origin; anything else (the desktop app) is unmarked. */
+  const originOf = (req: FastifyRequest): string | undefined => {
+    const value = headerString(req, "x-todocue-origin");
+    return value && ORIGIN_PATTERN.test(value) ? value : undefined;
+  };
+  const ACTIONS: [RegExp, string][] = [
+    [/^POST \/v1\/tasks$/, "create"], [/^POST \/v1\/series$/, "create_series"],
+    [/^PATCH \/v1\/tasks\/[^/]+$/, "update"], [/^DELETE \/v1\/tasks\/[^/]+$/, "delete"],
+    [/^POST \/v1\/tasks\/[^/]+\/(complete|reopen|cancel|skip|snooze)$/, "$1"],
+    [/^POST \/v1\/series\/[^/]+\/stop$/, "stop_series"],
+    [/^(POST|PATCH|DELETE) \/v1\/periodic-reminders.*$/, "periodic"],
+    [/^PATCH \/v1\/tasks\/[^/]+\/checklist$/, "checklist"],
+  ];
+  app.addHook("onSend", async (req, reply, payload) => {
+    const origin = originOf(req);
+    if (!origin || req.method === "GET" || reply.statusCode >= 300 || reply.getHeader("Idempotent-Replayed")) return payload;
+    const route = `${req.method} ${req.url.split("?")[0]}`;
+    const match = ACTIONS.find(([pattern]) => pattern.test(route));
+    if (!match) return payload;
+    let task: { id?: string; title?: string } | undefined;
+    try {
+      const body = typeof payload === "string" ? JSON.parse(payload) : undefined;
+      task = body?.task ?? body?.series ?? body?.tasks?.[0];
+    } catch { /* not JSON: record the action without a task */ }
+    try {
+      const taskId = task?.id ?? /\/v1\/tasks\/([^/?]+)/.exec(req.url)?.[1] ?? null;
+      let title = task?.title ?? null;
+      if (!title && taskId) try { title = engine.getTask(taskId).title; } catch { /* deleted or unknown */ }
+      engine.recordActivity({ origin, action: route.replace(match[0], match[1]), taskId, title });
+    } catch { /* the audit trail must never fail the write it describes */ }
+    return payload;
+  });
+
   const parse = <T>(schema: ZodType<T>, value: unknown): T => schema.parse(value ?? {});
   const idOf = (req: FastifyRequest): string => (req.params as { id: string }).id;
   const normalizeQuery = (q: unknown): Record<string, unknown> => {
@@ -217,11 +252,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.get(`${API_PREFIX}/tasks`, async (req) => ({ tasks: engine.listTasks(parse(ListTasksQuery, normalizeQuery(req.query))) }));
   app.post(`${API_PREFIX}/tasks`, { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (req, reply) => {
-    const res = engine.createTask(parse(CreateTaskInput, req.body));
+    const res = engine.createTask(parse(CreateTaskInput, req.body), { origin: originOf(req) });
     reply.code(201);
     return { task: res.task, series: res.series };
   });
   app.get(`${API_PREFIX}/board`, async () => engine.board());
+  app.get(`${API_PREFIX}/agent-review`, async () => ({ enabled: engine.agentReview() }));
+  app.put(`${API_PREFIX}/agent-review`, async (req) => ({ enabled: engine.setAgentReview(parse(z.object({ enabled: z.boolean() }), req.body).enabled) }));
+  app.post(`${API_PREFIX}/tasks/:id/accept`, async (req) => ({ task: engine.acceptTask(idOf(req)) }));
+  app.get(`${API_PREFIX}/activity`, async (req) => {
+    const limit = Number((req.query as { limit?: string }).limit ?? 200);
+    return { entries: engine.listActivity(Number.isFinite(limit) ? limit : 200) };
+  });
   app.post(`${API_PREFIX}/tasks/:id/move`, async req => engine.moveTask(idOf(req), parse(MoveTaskInput, req.body)));
   app.post(`${API_PREFIX}/ordering/reset`, async req => engine.resetOrder(parse(ResetOrderInput, req.body)));
   app.post(`${API_PREFIX}/ordering/undo`, async req => engine.undoOrder(parse(UndoOrderInput, req.body)));
@@ -262,7 +304,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get(`${API_PREFIX}/projects`, async () => ({ projects: engine.projects() }));
 
   app.post(`${API_PREFIX}/series`, async (req, reply) => {
-    const res = engine.createSeries(parse(CreateSeriesInput, req.body));
+    const res = engine.createSeries(parse(CreateSeriesInput, req.body), { origin: originOf(req) });
     reply.code(201);
     return res;
   });

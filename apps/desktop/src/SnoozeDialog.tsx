@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { DateTime } from "luxon";
-import { snoozeLabel, snoozeTime, snoozeUnits, type SnoozeDraft, type SnoozeUnit } from "./snooze.js";
+import { rememberSnooze, snoozeChoices, snoozeHistory, snoozeLabel, snoozeTime, snoozeUnits, type SnoozeDraft, type SnoozeUnit } from "./snooze.js";
 import "./snooze.css";
 
 interface SnoozeProps {
@@ -59,9 +59,15 @@ export function SnoozeDialog({ title, timezone, language, disabled, onCancel, on
         <h2 id={heading}>{en ? "Snooze" : "稍后提醒"}</h2>
         <p className="snooze-title" title={title}>{title}</p>
         <div className="snooze-quick" role="group" aria-label={en ? "Quick snooze" : "快捷延后"}>
-          {[10, 30, 60].map(minutes => <button type="button" key={minutes} disabled={disabled}
-            onClick={() => submit({ amount: String(minutes), unit: "minutes" })}>
-            {en ? `${minutes} min` : `${minutes} 分钟后`}
+          {snoozeChoices(now, timezone, language, snoozeHistory()).map(choice => <button type="button" key={choice.key} disabled={disabled}
+            onClick={() => {
+              if (disabled) return;
+              rememberSnooze(choice.key);
+              // Recomputed at the press, so a dialog left open does not snooze to a stale instant.
+              const fresh = snoozeChoices(Date.now(), timezone, language).find(item => item.key === choice.key);
+              onConfirm(fresh?.until ?? choice.until);
+            }}>
+            {choice.label}<small>{choice.at}</small>
           </button>)}
         </div>
         <fieldset disabled={disabled} aria-describedby={feedback}>

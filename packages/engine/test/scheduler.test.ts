@@ -294,6 +294,17 @@ describe("deadline scheduler", () => {
     expect(deliver.mock.calls.map(([payload]) => payload.id)).toEqual([first.id, second.id]);
   });
 
+  it("says where to start: the first open checklist step and the attachments", async () => {
+    const { engine, scheduler, notifier } = fixture();
+    const { task } = engine.createTask({ title: "写方案", reminderAt: after(0), attachments: [{ name: "brief.txt", dataBase64: "YQ==" }] });
+    engine.db.prepare("INSERT INTO task_checklists (task_id, version, items, subtask_ids) VALUES (?, 1, ?, '[]')").run(task.id, JSON.stringify([
+      { id: "8b0f6a4e-1d1c-4c1a-9a51-2b4bb0d9f001", title: "列提纲", checked: true },
+      { id: "8b0f6a4e-1d1c-4c1a-9a51-2b4bb0d9f002", title: "写第一节", checked: false },
+    ]));
+    await scheduler.tick();
+    expect(notifier.delivered[0]).toMatchObject({ body: "下一步：写第一节\n附件 1 个", english: { body: "Next step: 写第一节\n1 attachment" } });
+  });
+
   it("offers English reminder text without replacing user titles, projects or notes", async () => {
     const { engine, scheduler, notifier } = fixture();
     engine.createTask({ title: "读书", reminderAt: after(0), project: "项目一", notes: "第一行\n第二行", dueAt: after(3600_000) });

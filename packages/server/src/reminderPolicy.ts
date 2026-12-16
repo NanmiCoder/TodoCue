@@ -9,6 +9,7 @@ const policyChanges = z.object({
   until: InstantInput.nullable().optional(),
   minutes: z.union([z.literal(30), z.literal(60)]).optional(),
   workdays: z.object({ start: TimeString, end: TimeString }).strict().nullable().optional(),
+  meetingQuiet: z.boolean().optional(),
 }).strict().refine(input => Object.keys(input).length > 0 && (input.minutes === undefined || input.until === undefined),
   "Provide a policy change and at most one of minutes or until");
 

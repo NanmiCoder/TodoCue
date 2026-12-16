@@ -309,6 +309,32 @@ export const migrations: Migration[] = [
       db.exec("DELETE FROM settings WHERE key = 'reminder.delivery'");
     },
   },
+  {
+    version: 9,
+    name: "task_origins_and_activity",
+    up(db) {
+      // Who made a task (CLI or an MCP client) lives beside it, with a Trash twin like the other
+      // per-task metadata; the activity log is an audit trail of their writes, not restored data.
+      for (const prefix of ["", "trash_"]) db.exec(`
+        CREATE TABLE ${prefix}task_origins (
+          task_id TEXT PRIMARY KEY REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,
+          origin TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          -- 1 while an AI-created task waits for the person to keep it (see agent review).
+          pending INTEGER NOT NULL DEFAULT 0
+        );`);
+      db.exec(`
+        CREATE TABLE activity (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at TEXT NOT NULL,
+          origin TEXT NOT NULL,
+          action TEXT NOT NULL,
+          task_id TEXT,
+          title TEXT
+        );
+        CREATE INDEX activity_at ON activity(at);`);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = migrations[migrations.length - 1]!.version;

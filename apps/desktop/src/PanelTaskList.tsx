@@ -13,6 +13,8 @@ import { TabSwap, VerticalSwap } from "./motionKit.js";
 import { platform } from "./platform.js";
 import { EmptyState, emptyCopy } from "./states.js";
 import { TaskWindow } from "./TaskWindow.js";
+import { TodayTimeline } from "./TodayTimeline.js";
+import { OVERDUE_CLEANUP_FROM } from "./triage.js";
 import { motionTokens } from "./tokens.js";
 import type { NotifyInput } from "./toast.js";
 import { WindowsEmpty } from "./WindowsHome.js";
@@ -161,6 +163,13 @@ export function PanelTaskList({
   notify,
   onFocusQuickAdd,
   onViewCompleted,
+  triageOffer,
+  onTriage,
+  onTriageAllToday,
+  onTriageDismiss,
+  todayLayout,
+  onTodayLayout,
+  onSchedule,
   actions,
 }: {
   view: View;
@@ -187,6 +196,16 @@ export function PanelTaskList({
   notify: (input: NotifyInput) => void;
   onFocusQuickAdd: () => void;
   onViewCompleted: () => void;
+  /** How many left-over tasks the once-a-day prompt offers to sort out (0: no prompt). */
+  triageOffer: number;
+  onTriage: (kind: "morning" | "overdue") => void;
+  onTriageAllToday: () => void;
+  onTriageDismiss: () => void;
+  /** Today as a list or as a timeline (remembered per device). */
+  todayLayout: "list" | "timeline";
+  onTodayLayout: (layout: "list" | "timeline") => void;
+  /** Give a task a clock time today (the timeline's drag and drop). */
+  onSchedule: (task: Task, minutes: number) => Promise<unknown>;
   actions: RowActions;
 }) {
   const t = translate(language);
@@ -222,8 +241,43 @@ export function PanelTaskList({
           )}
         </div>
       )}
+      {view === "today" && triageOffer > 0 && (
+        <div className="triage-prompt" role="status">
+          <Icon name="sun" size={16} />
+          <div>
+            <strong>{p.leftFromEarlier(triageOffer)}</strong>
+            <span>{t("triagePromptBody")}</span>
+          </div>
+          <div className="triage-prompt-actions">
+            <button type="button" className="triage-prompt-main" disabled={!online || saving} onClick={() => onTriage("morning")}>
+              {t("triageSortOut")}
+            </button>
+            <button type="button" disabled={!online || saving} onClick={onTriageAllToday}>
+              {t("triageAllToday")}
+            </button>
+            <button type="button" className="icon-button" aria-label={t("triageNotNow")} title={t("triageNotNow")} onClick={onTriageDismiss}>
+              <Icon name="close" size={11} />
+            </button>
+          </div>
+        </div>
+      )}
+      {view === "today" && board && (
+        <div className="today-mode" role="group" aria-label={t("todayLayoutLabel")}>
+          {(["list", "timeline"] as const).map((layout) => (
+            <button
+              key={layout}
+              type="button"
+              aria-pressed={todayLayout === layout}
+              onClick={() => onTodayLayout(layout)}
+            >
+              <Icon name={layout === "list" ? "list" : "timeline"} size={13} />
+              {layout === "list" ? t("listLayout") : t("timelineLayout")}
+            </button>
+          ))}
+        </div>
+      )}
       <AnimatePresence initial={false} mode="popLayout">
-      <TabSwap key={view} direction={viewDirection} reduced={reduced}>
+      <TabSwap key={`${view}:${view === "today" ? todayLayout : ""}`} direction={viewDirection} reduced={reduced}>
       {view === "all" && search.trim() && (
         <p className="search-hint">
           {t("searchHint")}
@@ -231,6 +285,17 @@ export function PanelTaskList({
       )}
       {!board && online ? (
         <div className="skeleton" />
+      ) : view === "today" && todayLayout === "timeline" && board ? (
+        <TodayTimeline
+          board={board}
+          language={language}
+          disabled={!online || saving}
+          reduced={reduced}
+          onOpen={openTask}
+          onMenu={openTaskMenu}
+          onComplete={(task) => complete(task, true)}
+          onSchedule={onSchedule}
+        />
       ) : visibleCount === 0 && !(view === "today" && hasNext) ? (
         !board ? (
           <EmptyState
@@ -259,6 +324,11 @@ export function PanelTaskList({
                 >
                   {group.label}
                   <span>{group.tasks.length}</span>
+                  {view === "today" && group.key.endsWith(":overdue") && group.tasks.length >= OVERDUE_CLEANUP_FROM && (
+                    <button type="button" className="overdue-cleanup" disabled={!online || saving} onClick={() => onTriage("overdue")}>
+                      {t("overdueCleanup")}
+                    </button>
+                  )}
                   {board?.ordering.groups.some(
                     (order) =>
                       order.view === view &&
@@ -330,7 +400,7 @@ export function PanelTaskList({
             </section>
           ))
       )}
-      {view === "today" && completed > 0 && (
+      {view === "today" && todayLayout === "list" && completed > 0 && (
         <div className="completed-today">
           <div className="completed-today-heading">
             <button

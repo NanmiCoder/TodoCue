@@ -1,5 +1,6 @@
 import { DateTime } from "luxon";
 import { CreateTaskInput, type ContextInfo, type Priority } from "@todocue/shared";
+import { dayLabel } from "./dates.js";
 
 export type CaptureClock = Pick<ContextInfo, "now" | "timezone">;
 export interface CaptureDraft {
@@ -51,11 +52,17 @@ function recognize(text: string) {
     links.push(link);
     return " ";
   });
+  /** The exact text each recognised part came from, so a chip can take it back out of the input. */
+  const spans: string[] = [];
   function take(pattern: RegExp) {
     const match = pattern.exec(title);
-    if (match) title = `${title.slice(0, match.index)} ${title.slice(match.index + match[0].length)}`;
+    if (match) {
+      title = `${title.slice(0, match.index)} ${title.slice(match.index + match[0].length)}`;
+      spans.push(match[0].trim());
+    }
     return match;
   }
+  const spanOf = (match: RegExpExecArray | null | undefined | false) => (match ? match[0].trim() : "");
 
   const project = take(/(?:^|[\s,，])[#＃]([\p{L}_][\p{L}\p{M}\d_-]*)/u);
   const priority = take(/(?:^|[\s,，])[!！](高|中|低|high\b|medium\b|low\b|urgent\b)/i);
@@ -78,7 +85,12 @@ function recognize(text: string) {
     : english ? clockTime(english[2]!, english[3], english[4]) : "";
   title = title.trim().replace(/^[,，:：]+\s*|\s*[,，:：]+$/g, "").replace(/\s+/g, " ");
   if (reminder) title = title.replace(/^to\s+/i, "");
+  const dueWord = typeof due === "object" && due ? spanOf(due) : "";
   return {
+    tokens: {
+      project: spanOf(project), priority: spanOf(priority), estimate: spanOf(estimate), reminder: spanOf(reminder),
+      when: [relative, weekly, daily, day, endOfWork, english, chinese].map(spanOf).filter(Boolean).concat(dueWord ? [dueWord] : []),
+    },
     recognized: !!(links.length || project || priority || estimate || relative || weekly || daily || day || time || reminder),
     title: title || (links.length ? new URL(links[0]!).hostname : ""),
     notes: links.join("\n"), project: project?.[1] ?? "",
@@ -88,6 +100,50 @@ function recognize(text: string) {
     week: weekly?.[1]?.toLowerCase(), weekday: weekly?.[2]?.toLowerCase(),
     daily: !!daily, day: day?.[2]?.toLowerCase(), due: !!due, reminder: !!reminder, time,
   };
+}
+
+export interface CaptureChip {
+  key: "when" | "remind" | "priority" | "project" | "estimate";
+  label: string;
+  /** Text to remove from the input to drop this part (empty: nothing of its own to remove). */
+  tokens: string[];
+}
+
+/**
+ * What a one-line quick-add will be read as, one chip per recognised part, while typing. A chip's
+ * tokens are the words it came from; removing them from the input undoes that part.
+ */
+export function captureChips(text: string, clock: CaptureClock, language: string, today: string): CaptureChip[] {
+  const value = text.trim();
+  if (!value || /[\r\n]/.test(value)) return [];
+  const parsed = recognize(value);
+  if (!parsed.recognized) return [];
+  const draft = parseCapture(value, clock);
+  const en = language === "en";
+  const chips: CaptureChip[] = [];
+  if (parsed.tokens.when.length) {
+    const day = dayLabel(draft.date, language, today);
+    const kind = draft.kind === "due" ? (en ? "Due " : "截止 ") : draft.kind === "daily" ? (en ? "Every day " : "每天 ")
+      : draft.kind === "weekly" ? (en ? "Weekly " : "每周 ") : "";
+    const when = draft.kind === "daily" || draft.kind === "weekly" ? "" : `${day} `;
+    chips.push({ key: "when", label: `${kind}${when}${draft.time.slice(0, 5)}`.trim(), tokens: parsed.tokens.when });
+  }
+  if (draft.remind) chips.push({ key: "remind", label: en ? "Remind" : "提醒", tokens: parsed.tokens.reminder ? [parsed.tokens.reminder] : [] });
+  if (draft.priority !== "none") chips.push({
+    key: "priority",
+    label: ({ high: en ? "Urgent" : "紧急", medium: en ? "Important" : "重要", low: en ? "Low" : "低" } as const)[draft.priority],
+    tokens: [parsed.tokens.priority],
+  });
+  if (draft.project) chips.push({ key: "project", label: `#${draft.project}`, tokens: [parsed.tokens.project] });
+  if (draft.estimate) chips.push({ key: "estimate", label: en ? `~${draft.estimate} min` : `约 ${draft.estimate} 分钟`, tokens: [parsed.tokens.estimate] });
+  return chips;
+}
+
+/** The input without a chip's words (and the doubled spaces they leave). */
+export function withoutChip(text: string, chip: CaptureChip): string {
+  let next = text;
+  for (const token of chip.tokens) if (token) next = next.replace(token, " ");
+  return next.replace(/\s{2,}/g, " ").trim();
 }
 
 export function isSmartCapture(text: string): boolean {

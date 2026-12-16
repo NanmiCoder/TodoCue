@@ -12,6 +12,8 @@ export interface ReminderPolicy {
   workdays: { start: string; end: string } | null;
   timezone: string;
   skippedUntil: string | null;
+  /** Hold ordinary reminders while a camera or microphone is in use (default on). */
+  meetingQuiet?: boolean;
 }
 
 const filename = "reminder-policy.json";
@@ -63,10 +65,11 @@ export function nextWorkdayStart(policy: ReminderPolicy, now: Date): string | nu
 }
 
 export function updateReminderPolicy(home: string, now: Date, timezone: string,
-  changes: Partial<Pick<ReminderPolicy, "privacy" | "until" | "workdays">> & { minutes?: 30 | 60 }): ReminderPolicy {
+  changes: Partial<Pick<ReminderPolicy, "privacy" | "until" | "workdays" | "meetingQuiet">> & { minutes?: 30 | 60 }): ReminderPolicy {
   const policy = getReminderPolicy(home);
   policy.timezone = assertTimezone(timezone);
   if (changes.privacy !== undefined) policy.privacy = changes.privacy;
+  if (changes.meetingQuiet !== undefined) policy.meetingQuiet = changes.meetingQuiet;
   if (changes.workdays !== undefined) {
     const window = changes.workdays;
     if (window && (!TimeString.safeParse(window.start).success || !TimeString.safeParse(window.end).success || window.start === window.end)) {
@@ -95,13 +98,18 @@ export function updateReminderPolicy(home: string, now: Date, timezone: string,
   return policy;
 }
 
-export function reminderPolicyState(home: string | undefined, now: Date) {
+/** How long a detected meeting holds reminders before it is looked at again. */
+export const MEETING_HOLD_MS = 60_000;
+
+export function reminderPolicyState(home: string | undefined, now: Date, inMeeting = false) {
   const policy = home ? getReminderPolicy(home) : null;
   const quietUntil = policy ? quietDeadline(policy, now) : null;
   const focus = home ? getFocusState(home) : null;
   const focusUntil = focus && !focus.paused && focus.remainingSeconds > 0
     ? new Date(focus.endsAt ?? now.getTime() + focus.remainingSeconds * 1000).toISOString() : null;
-  return { policy, privacy: policy?.privacy ?? false, busy: !!(quietUntil || focusUntil), quietUntil, focusUntil };
+  // A meeting has no known end: hold for a minute at a time while the camera or microphone is on.
+  const meetingUntil = inMeeting && policy?.meetingQuiet !== false ? new Date(now.getTime() + MEETING_HOLD_MS).toISOString() : null;
+  return { policy, privacy: policy?.privacy ?? false, busy: !!(quietUntil || focusUntil || meetingUntil), quietUntil, focusUntil, meetingUntil };
 }
 
 export function notificationContent(payload: NotificationPayload, privacy: boolean): NotificationPayload {

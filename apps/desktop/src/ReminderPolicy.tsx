@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { platform } from "./platform.js";
 import { describeError } from "./errors.js";
 import { workspaceRequest, type WorkspaceProps } from "./workspace.js";
 import "./reminderPolicy.css";
@@ -9,7 +10,7 @@ interface WeekdayWindow {
 }
 
 interface PolicySnapshot {
-  policy: { privacy: boolean; workdays: WeekdayWindow | null };
+  policy: { privacy: boolean; workdays: WeekdayWindow | null; meetingQuiet?: boolean };
   quietUntil: string | null;
   quietStartsAt: string | null;
   focusUntil: string | null;
@@ -52,7 +53,7 @@ export function ReminderPolicy({ board, language, refresh, openTask }: Workspace
     };
   }, [data]);
 
-  async function save(changes: { privacy?: boolean; minutes?: 30 | 60; until?: string | null; workdays?: WeekdayWindow | null }) {
+  async function save(changes: { privacy?: boolean; minutes?: 30 | 60; until?: string | null; workdays?: WeekdayWindow | null; meetingQuiet?: boolean }) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -130,6 +131,16 @@ export function ReminderPolicy({ board, language, refresh, openTask }: Workspace
       <span>{en ? "Hide notification titles and text" : "隐藏通知标题和正文"}</span>
       <input type="checkbox" checked={policy.privacy} disabled={busy} onChange={event => save({ privacy: event.target.checked })} />
     </label>
+    {platform === "windows" && (
+      <label className="rp-row rp-privacy">
+        <span>
+          {en ? "Hold reminders during meetings" : "开会时自动静默"}
+          <small>{en ? "While a camera or microphone is in use, ordinary reminders wait and arrive together afterwards. Urgent ones still come through."
+            : "摄像头或麦克风在用时，普通提醒先等着，会后一起补发；紧急提醒照常弹出。"}</small>
+        </span>
+        <input type="checkbox" checked={policy.meetingQuiet !== false} disabled={busy} onChange={event => save({ meetingQuiet: event.target.checked })} />
+      </label>
+    )}
     {error && <div role="alert">{error}</div>}
     <section>
       <h3>{en ? "Reminder timing" : "提醒节奏"}</h3>

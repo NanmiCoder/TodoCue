@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { client } from "./bridge.js";
-import { isSmartCapture } from "./captureParser.js";
+import { captureChips, captureProblem, capturePayload, isSmartCapture, parseCapture, withoutChip, type CaptureClock } from "./captureParser.js";
 import { dayLabel } from "./dates.js";
 import { phrases, translate } from "./i18n.js";
 import { Icon } from "./icons.js";
@@ -53,6 +53,7 @@ export function PanelQuickAdd({
   revealRef,
   windowsHome,
   smart,
+  clock,
   addDate,
   today,
   hasBoard,
@@ -71,6 +72,8 @@ export function PanelQuickAdd({
   windowsHome: boolean;
   /** The text reads like a smart capture (a time, a list, …). */
   smart: boolean;
+  /** The runtime's clock, to read times in the input the way the runtime will. */
+  clock?: CaptureClock;
   addDate?: string;
   today?: string;
   hasBoard: boolean;
@@ -88,6 +91,31 @@ export function PanelQuickAdd({
   const t = translate(language);
   const p = phrases(language);
   const { text, focused, options, request, focusRevision, input } = quick;
+  const chips = clock && today ? captureChips(text, clock, language, today) : [];
+  const create = (payload: Parameters<typeof client.createTask>[0], submitter: Element | null) => {
+    const revision = focusRevision.current;
+    const ownsFocus = document.activeElement === input.current ||
+      document.activeElement === submitter || (!!submitter && document.activeElement === document.body);
+    const operation = request.current.begin(payload);
+    if (!operation) return;
+    // Disabling the submit button can move focus to BODY before the response.
+    if (ownsFocus) input.current?.focus();
+    void run(async () => {
+      try {
+        const created = await client.createTask(payload, { idempotencyKey: operation.key });
+        notify({ message: p.addedTask(created.task.title) });
+        const restoreFocus = ownsFocus && stillOnPage() && focusRevision.current === revision && (
+          document.activeElement === input.current || document.activeElement === submitter ||
+          document.activeElement === document.body
+        );
+        if (request.current.commit(operation)) quick.clear();
+        if (restoreFocus) requestAnimationFrame(() => {
+          if (stillOnPage() && focusRevision.current === revision)
+            input.current?.focus();
+        });
+      } finally { request.current.settle(); }
+    });
+  };
   return (
     <motion.form
       ref={revealRef}
@@ -95,38 +123,18 @@ export function PanelQuickAdd({
       onSubmit={(event) => {
         event.preventDefault();
         if (!text.trim() || saving || !online) return;
+        const submitter = (event.nativeEvent as SubmitEvent).submitter;
         if (isSmartCapture(text)) {
-          onCapture(text);
+          // One line the chips already explained is added as read; a list, or a line that reads
+          // wrong (no title, an impossible time), goes to the capture page to be checked.
+          const draft = clock && chips.length ? parseCapture(text.trim(), clock) : null;
+          if (draft && !captureProblem(draft, language)) create(capturePayload(draft), submitter);
+          else onCapture(text);
           return;
         }
-        const submitter = (event.nativeEvent as SubmitEvent).submitter;
-        const revision = focusRevision.current;
-        const ownsFocus = document.activeElement === input.current ||
-          document.activeElement === submitter || (!!submitter && document.activeElement === document.body);
-        const payload = windowsHome && addDate
+        create(windowsHome && addDate
           ? { title: text, ...quickPlan(addDate, options) }
-          : { title: text, scheduledDate: addDate };
-        const operation = request.current.begin(payload);
-        if (!operation) return;
-        // Disabling the submit button can move focus to BODY before the response.
-        if (ownsFocus) input.current?.focus();
-        void run(async () => {
-          try {
-            const created = await client.createTask(payload, { idempotencyKey: operation.key });
-            notify({
-              message: p.addedTask(created.task.title),
-            });
-            const restoreFocus = ownsFocus && stillOnPage() && focusRevision.current === revision && (
-              document.activeElement === input.current || document.activeElement === submitter ||
-              document.activeElement === document.body
-            );
-            if (request.current.commit(operation)) quick.clear();
-            if (restoreFocus) requestAnimationFrame(() => {
-              if (stillOnPage() && focusRevision.current === revision)
-                input.current?.focus();
-            });
-          } finally { request.current.settle(); }
-        });
+          : { title: text, scheduledDate: addDate }, submitter);
       }}
     >
       <div className="quick-row">
@@ -209,7 +217,42 @@ export function PanelQuickAdd({
           </button>
         )}
       </div>
-      {windowsHome && !!text.trim() && (
+      <AnimatePresence initial={false}>
+        {chips.length > 0 && (
+          <motion.div
+            className="quick-chips"
+            role="group"
+            aria-label={t("readAs")}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            transition={reduced ? { duration: 0.12 } : motionTokens.snap}
+          >
+            {chips.map((chip) => (
+              <span key={chip.key} className={`quick-chip is-${chip.key}`}>
+                <Icon name={({ when: "calendar", remind: "bell", priority: "flag", project: "folder", estimate: "clock" } as const)[chip.key]} size={11} />
+                {chip.label}
+                {chip.tokens.some(Boolean) && (
+                  <button
+                    type="button"
+                    aria-label={p.dontRead(chip.label)}
+                    title={t("chipRemove")}
+                    onClick={() => {
+                      request.current.edited();
+                      quick.setText(withoutChip(text, chip));
+                      input.current?.focus();
+                    }}
+                  >
+                    <Icon name="close" size={9} />
+                  </button>
+                )}
+              </span>
+            ))}
+            <span className="quick-chips-hint">{t("chipsHint")}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {windowsHome && !!text.trim() && !chips.length && (
         <WindowsQuickOptions language={language} smart={smart} options={options}
           onChange={next => {
             request.current.edited();

@@ -160,6 +160,8 @@ pub fn validate_path(path: &str) -> Result<(), String> {
         "backups",
         "inbox",
         "checklists",
+        "activity",
+        "agent-review",
     ];
     if !allowed.contains(
         &path

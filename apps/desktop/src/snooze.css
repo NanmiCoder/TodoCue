@@ -63,3 +63,5 @@ body[data-platform="windows"] .snooze-dialog {
   border-color: transparent;
   font-weight: 600;
 }
+.snooze-quick { flex-wrap: wrap; }
+.snooze-quick button small { margin-left: 6px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .6; }

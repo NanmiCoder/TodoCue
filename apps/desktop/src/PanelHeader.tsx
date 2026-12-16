@@ -6,6 +6,8 @@ import { Mark, Numeral } from "./components.js";
 import { phrases, translate } from "./i18n.js";
 import { Icon } from "./icons.js";
 import { HeaderSwap } from "./motionKit.js";
+import { applyTextScale, readTextScale, TEXT_SCALES } from "./textScale.js";
+import { useState } from "react";
 import { chord, platform } from "./platform.js";
 import { OfflineBanner } from "./states.js";
 import { motionTokens } from "./tokens.js";
@@ -207,12 +209,13 @@ export function PanelHeader({
 }
 
 /** The "more" menu under the header. Every choice closes it; hovering away closes it too. */
-export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenCalendar, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
+export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenCalendar, onKeyCard, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
   language: string;
   online: boolean;
   pinned: boolean;
   onTogglePin: () => void;
   onOpenCalendar: () => void;
+  onKeyCard: () => void;
   onClose: () => void;
   onNewTask: () => void;
   onNewPeriodic: () => void;
@@ -223,6 +226,7 @@ export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenC
 }) {
   const t = translate(language);
   const p = phrases(language);
+  const [textScale, setTextScale] = useState(readTextScale);
   return (
     <div
       className="header-menu graphite"
@@ -328,6 +332,26 @@ export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenC
         }}
       >
         ↓ {t("exportJson")}
+      </button>
+      <div className="header-menu-scale" role="group" aria-label={t("textSize")}>
+        <span>{t("textSize")}</span>
+        {TEXT_SCALES.map((scale, index) => (
+          <button key={scale} type="button" aria-pressed={textScale === scale}
+            aria-label={t((["textSizeStandard", "textSizeLarger", "textSizeLargest"] as const)[index]!)}
+            onClick={() => { applyTextScale(scale, document.documentElement, localStorage); setTextScale(scale); }}>
+            <span style={{ fontSize: 10 + index * 2.5 }}>A</span>
+          </button>
+        ))}
+      </div>
+      <button
+        onClick={() => {
+          onKeyCard();
+          onClose();
+        }}
+      >
+        <Icon name="keyboard" />
+        {t("keyboardShortcuts")}
+        <kbd className="header-menu-shortcut">?</kbd>
       </button>
       <div className="header-menu-divider" role="separator" />
       <button

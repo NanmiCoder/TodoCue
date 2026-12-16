@@ -26,12 +26,15 @@ import {
   type PeriodicActionInput,
   type PeriodicReminder,
   type PeriodicOccurrence,
+  type ActivityEntry,
 } from "@todocue/shared";
 
 export interface HttpClientOptions {
   baseUrl: string;
   token: string;
   timeoutMs?: number;
+  /** Sent as X-TodoCue-Origin: `cli` or `mcp:<client name>`, so the desktop app can show who wrote what. */
+  origin?: string;
 }
 
 export interface RequestOptions {
@@ -47,14 +50,17 @@ export class HttpTransport implements Transport {
   readonly baseUrl: string;
   private readonly token: string;
   private readonly timeoutMs: number;
+  private readonly origin?: string;
   constructor(opts: HttpClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/$/, ""); this.token = opts.token;
     this.timeoutMs = opts.timeoutMs ?? 10_000;
+    this.origin = opts.origin;
   }
   async request({ method, path, body, idempotencyKey }: Request): Promise<TransportResponse> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.token}`, Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    if (this.origin) headers["X-TodoCue-Origin"] = this.origin;
     const res = await fetch(`${this.baseUrl}${API_PREFIX}${path}`, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(this.timeoutMs),
@@ -85,6 +91,11 @@ export class TodoCueClient {
     return response.body as T;
   }
   board() { return this.request<Board>("GET", "/board"); }
+  agentReview() { return this.request<{ enabled: boolean }>("GET", "/agent-review"); }
+  setAgentReview(enabled: boolean) { return this.request<{ enabled: boolean }>("PUT", "/agent-review", { enabled }); }
+  acceptTask(id: string) { return this.request<{ task: Task }>("POST", `/tasks/${encodeURIComponent(id)}/accept`, {}); }
+  /** CLI and MCP writes, newest first. */
+  activity(limit = 200) { return this.request<{ entries: ActivityEntry[] }>("GET", `/activity?limit=${limit}`); }
   moveTask(id: string, input: MoveTaskInput, opts?: RequestOptions) {
     return this.request<OrderResult>("POST", `/tasks/${encodeURIComponent(id)}/move`, input, opts);
   }
@@ -271,6 +282,10 @@ function toQuery(q: Record<string, unknown>): string {
   return s ? `?${s}` : "";
 }
 
-export interface Board { context: ContextInfo; today: TodayResult; next: NextResult; all: Task[]; upcoming: Task[]; ordering: OrderingState; }
+export interface Board {
+  context: ContextInfo; today: TodayResult; next: NextResult; all: Task[]; upcoming: Task[]; ordering: OrderingState;
+  /** AI-created tasks waiting to be kept, when agent review is on (absent from older runtimes). */
+  review?: Task[];
+}
 export interface OrderResult { ordering: OrderingState; undoToken: string; }
 export interface PeriodicClaim { occurrenceId: string; round: number; token: string; }

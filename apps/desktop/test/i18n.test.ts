@@ -145,6 +145,26 @@ const text: [TextKey, string, string][] = [
   ["windowsNotificationSubmitted", "已提交给 Windows。若未弹出，请查看通知中心，并检查 TodoCue 的通知横幅和勿扰设置。", "Submitted to Windows. If no banner appears, check Notification Center, TodoCue’s banners and Do not disturb."],
   ["allDay", "全天", "All day"],
   ["pageUnavailable", "暂时无法打开此页。请返回重试，或重新启动 TodoCue。", "Unable to open this page. Go back and try again or restart TodoCue."],
+  ["listLayout", "清单", "List"],
+  ["timelineLayout", "时间轴", "Timeline"],
+  ["todayLayoutLabel", "今天的显示方式", "Show today as"],
+  ["triagePromptBody", "花半分钟，逐个决定放到哪天。", "Decide each one in a few seconds."],
+  ["triageSortOut", "逐个处理", "Sort out"],
+  ["triageAllToday", "全部放到今天", "All to today"],
+  ["triageNotNow", "今天不再提示", "Not now"],
+  ["overdueCleanup", "逐个清理", "Clear one by one"],
+  ["triageMorningTitle", "前几天没做完的", "Left from earlier days"],
+  ["triageOverdueTitle", "清理逾期", "Clear overdue"],
+  ["triageAllMoved", "都放到今天了", "Moved everything to today"],
+  ["movedToTrash", "已移入回收站", "Moved to the Trash"],
+  ["keyboardShortcuts", "键盘快捷键", "Keyboard shortcuts"],
+  ["textSize", "文字大小", "Text size"],
+  ["textSizeStandard", "标准", "Standard"],
+  ["textSizeLarger", "较大", "Larger"],
+  ["textSizeLargest", "最大", "Largest"],
+  ["readAs", "识别结果", "Read as"],
+  ["chipsHint", "回车直接添加", "↵ adds it"],
+  ["chipRemove", "去掉这部分", "Take these words out"],
 ];
 
 const phrased: [TemplateKey, unknown[], string, string][] = [
@@ -171,6 +191,10 @@ const phrased: [TemplateKey, unknown[], string, string][] = [
   ["estimateMinutes", [45], "45 分钟", "45 min"],
   ["estimateHours", [2,30], "2 小时 30 分", "2h 30m"],
   ["systemNotificationSubmitted", ["osascript"], "已提交给系统（osascript），没看到的话请检查专注模式和通知样式", "Handed to the system (osascript). If you don't see it, check Focus mode and the notification style."],
+  ["plannedFor", ["21:00"], "已安排到 21:00", "Planned for 21:00"],
+  ["sortedTasks", [3], "已处理 3 项", "Sorted 3 tasks"],
+  ["leftFromEarlier", [5], "前几天还有 5 件没做完", "5 left from earlier days"],
+  ["dontRead", ["9:00"], "不要识别「9:00」", "Don't read “9:00”"],
 ];
 
 const cjk = /[\u3400-\u9fff\uf900-\ufaff]/;

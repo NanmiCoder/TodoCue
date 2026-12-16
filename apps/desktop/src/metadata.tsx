@@ -3,6 +3,7 @@ import type { Task } from "@todocue/shared";
 import { dayLabel, dateOf, instantLabel, taskOverdue } from "./dates.js";
 import { Icon } from "./icons.js";
 import { phrases, translate } from "./i18n.js";
+import { originLabel } from "./activityLog.js";
 
 export function timeLabel(
   instant: string,
@@ -90,6 +91,13 @@ export function TaskMetadata({
         </span>
       )}
       {task.reminderAt && <Icon name="bell" size={10} />}
+      {task.origin && (
+        <span className={`origin-badge ${task.origin.startsWith("mcp") ? "is-agent" : ""}`}
+          title={(language === "en" ? "Added by " : "由 ") + originLabel(task.origin, language) + (language === "en" ? "" : " 添加")}>
+          <Icon name={task.origin.startsWith("mcp") ? "sparkle" : "keyboard"} size={10} />
+          {task.origin.startsWith("mcp") ? "AI" : "CLI"}
+        </span>
+      )}
       {task.seriesId && <Icon name="repeat" size={10} />}
     </span>
   );

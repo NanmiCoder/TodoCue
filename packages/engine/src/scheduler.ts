@@ -23,8 +23,10 @@ type PolicyState = ReturnType<typeof reminderPolicyState>;
 type Stage = "preview" | "due" | "missed" | "deferred" | "followUp";
 
 function blockedUntil(state: PolicyState, priority: Task["priority"]): number {
+  // Urgent reminders get through focus and meetings, as they always have through focus.
   return Math.max(state.quietUntil ? Date.parse(state.quietUntil) : 0,
-    priority !== "high" && state.focusUntil ? Date.parse(state.focusUntil) : 0);
+    priority !== "high" && state.focusUntil ? Date.parse(state.focusUntil) : 0,
+    priority !== "high" && state.meetingUntil ? Date.parse(state.meetingUntil) : 0);
 }
 
 export interface SchedulerOptions {
@@ -35,6 +37,8 @@ export interface SchedulerOptions {
   /** Reminders older than this at delivery time are treated as missed (default 2 min). */
   missedGraceMs?: number;
   sleepGapMs?: number;
+  /** Camera/microphone use as a meeting hint (Windows); ordinary reminders wait until it ends. */
+  meeting?: { inMeeting(now?: number): boolean };
   /** Backoff after the Nth failed delivery; the last entry repeats (default 30s, 2m, 5m, 15m). */
   retryDelaysMs?: number[];
   /** A reminder that still cannot be delivered this long after its time becomes `failed` (default 24h). */
@@ -51,6 +55,7 @@ export interface SchedulerOptions {
 export class Scheduler {
   private readonly engine: TaskEngine;
   private home?: string;
+  private readonly meeting?: { inMeeting(now?: number): boolean };
   private readonly notifier: NotificationSink;
   private readonly tickMs: number;
   private readonly missedGraceMs: number;
@@ -87,6 +92,7 @@ export class Scheduler {
     this.engine = opts.engine;
     if (opts.home) this.setReminderHome(opts.home);
     this.notifier = opts.notifier;
+    this.meeting = opts.meeting;
     this.missedGraceMs = opts.missedGraceMs ?? 120_000;
     this.sleepGapMs = opts.sleepGapMs ?? 30_000;
     this.tickMs = Math.max(1, Math.min(opts.tickMs ?? 5_000, Math.floor(this.sleepGapMs / 2)));
@@ -302,7 +308,7 @@ export class Scheduler {
 
   private nextTaskWake(): number {
     const now = this.engine.now();
-    const policy = reminderPolicyState(this.home, now);
+    const policy = reminderPolicyState(this.home, now, this.meeting?.inMeeting(now.getTime()));
     const transition = policy.quietUntil ?? (policy.policy && nextWorkdayStart(policy.policy, now));
     this.quietTransitionAt = transition ? Date.parse(transition) : Infinity;
     let next = this.engine.nextReminderAtMs();
@@ -352,7 +358,7 @@ export class Scheduler {
 
   private async deliverGroup(items: Pending[], stage: Stage): Promise<void> {
     const now = this.engine.now();
-    const policy = reminderPolicyState(this.home, now);
+    const policy = reminderPolicyState(this.home, now, this.meeting?.inMeeting(now.getTime()));
     const tasks = this.engine.tasksById(items.map(({ reminder }) => reminder.taskId));
     const primary = stage !== "preview" && stage !== "followUp";
     const late = stage === "missed" || stage === "deferred";
@@ -406,6 +412,17 @@ export class Scheduler {
     this.log(`delivered ${ready.length} reminder(s) (${stage}) via ${channel}`);
   }
 
+  private firstOpenStep(taskId: string): string | null {
+    try {
+      const raw = this.engine.statement("SELECT items FROM task_checklists WHERE task_id = ?").pluck().get(taskId) as string | undefined;
+      const items = raw ? JSON.parse(raw) as { title?: unknown; checked?: unknown }[] : [];
+      const open = items.find((item) => item && item.checked !== true && typeof item.title === "string");
+      return open ? (open.title as string).slice(0, 80) : null;
+    } catch {
+      return null;
+    }
+  }
+
   private singlePayload(stage: Stage, reminder: Reminder, task: Task): NotificationPayload {
     const late = stage === "missed";
     const when = formatLocal(reminder.fireAt, task.timezone, "HH:mm");
@@ -419,6 +436,10 @@ export class Scheduler {
     if (task.dueAt) addLine(`截止 ${formatLocal(task.dueAt, task.timezone, "M月d日 HH:mm")}`, `Due ${formatLocal(task.dueAt, task.timezone)}`);
     else if (task.dueDate) addLine(`截止 ${task.dueDate}`, `Due ${task.dueDate}`);
     if (task.notes) addLine(task.notes.split("\n")[0]!.slice(0, 120));
+    // Where to start: the first open checklist step, and what is attached.
+    const step = this.firstOpenStep(task.id);
+    if (step) addLine(`下一步：${step}`, `Next step: ${step}`);
+    if (task.attachments.length) addLine(`附件 ${task.attachments.length} 个`, `${task.attachments.length} attachment${task.attachments.length === 1 ? "" : "s"}`);
     const label = stage === "preview" ? "提前 10 分钟" : stage === "followUp" ? "紧急任务 · 再次提醒" : "提醒";
     const englishLabel = stage === "preview" ? "In 10 minutes" : stage === "followUp" ? "Urgent follow-up" : "Reminder";
     return {

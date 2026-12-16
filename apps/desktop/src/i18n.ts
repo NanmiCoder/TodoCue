@@ -166,6 +166,26 @@ export const strings = {
     "暂时无法打开此页。请返回重试，或重新启动 TodoCue。",
     "Unable to open this page. Go back and try again or restart TodoCue.",
   ],
+  listLayout: ["清单", "List"],
+  timelineLayout: ["时间轴", "Timeline"],
+  todayLayoutLabel: ["今天的显示方式", "Show today as"],
+  triagePromptBody: ["花半分钟，逐个决定放到哪天。", "Decide each one in a few seconds."],
+  triageSortOut: ["逐个处理", "Sort out"],
+  triageAllToday: ["全部放到今天", "All to today"],
+  triageNotNow: ["今天不再提示", "Not now"],
+  overdueCleanup: ["逐个清理", "Clear one by one"],
+  triageMorningTitle: ["前几天没做完的", "Left from earlier days"],
+  triageOverdueTitle: ["清理逾期", "Clear overdue"],
+  triageAllMoved: ["都放到今天了", "Moved everything to today"],
+  movedToTrash: ["已移入回收站", "Moved to the Trash"],
+  keyboardShortcuts: ["键盘快捷键", "Keyboard shortcuts"],
+  textSize: ["文字大小", "Text size"],
+  textSizeStandard: ["标准", "Standard"],
+  textSizeLarger: ["较大", "Larger"],
+  textSizeLargest: ["最大", "Largest"],
+  readAs: ["识别结果", "Read as"],
+  chipsHint: ["回车直接添加", "↵ adds it"],
+  chipRemove: ["去掉这部分", "Take these words out"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 type Pair<A extends unknown[]> = readonly [(...args: A) => string, (...args: A) => string];
@@ -214,6 +234,10 @@ export const templates = {
     (channel: string) => `已提交给系统（${channel}），没看到的话请检查专注模式和通知样式`,
     (channel) => `Handed to the system (${channel}). If you don't see it, check Focus mode and the notification style.`,
   ),
+  plannedFor: pair((time: string) => `已安排到 ${time}`, (time) => `Planned for ${time}`),
+  sortedTasks: pair((count: number) => `已处理 ${count} 项`, (count) => `Sorted ${count} tasks`),
+  leftFromEarlier: pair((count: number) => `前几天还有 ${count} 件没做完`, (count) => `${count} left from earlier days`),
+  dontRead: pair((label: string) => `不要识别「${label}」`, (label) => `Don't read “${label}”`),
 };
 
 export type TextKey = keyof typeof strings;

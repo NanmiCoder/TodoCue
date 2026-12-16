@@ -19,8 +19,8 @@ program
 const globals = () => program.opts<{ json?: boolean; home?: string }>();
 const out = () => ({ json: !!globals().json });
 const home = () => globals().home;
-const client = (): TodoCueClient => {
-  const c = TodoCueClient.fromHome(resolveHome(home()));
+const client = (origin = "cli"): TodoCueClient => {
+  const c = TodoCueClient.fromHome(resolveHome(home()), origin);
   if (!c) {
     throw new TodoCueError(ErrorCodes.UNAVAILABLE, "TodoCue runtime is not running (no connection file)", {
       hint: "run `todocue service start`, or `todocue serve` in a terminal, or `todocue install` for first-time setup",

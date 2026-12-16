@@ -25,6 +25,7 @@ mod windows_edge;
 mod windows_home;
 mod workflow;
 mod away_watch;
+mod capture;
 mod commands;
 mod data_home;
 mod notch;
@@ -213,7 +214,10 @@ pub fn run() {
                                 == Some(shortcut)
                         };
                         if matches(settings.capture_shortcut) {
-                            route_target(app, Target::Capture(String::new()));
+                            // The one-line bar; if it cannot open, the panel's capture page still works.
+                            if capture::show(app, String::new()).is_err() {
+                                route_target(app, Target::Capture(String::new()));
+                            }
                             return;
                         }
                         if matches(settings.selection_shortcut) {
@@ -238,7 +242,10 @@ pub fn run() {
                                     .resident
                                     .reading_selection
                                     .store(false, Ordering::Release);
-                                route_target(&handle, Target::Capture(selected));
+                                // One line goes to the capture bar; a list still needs the panel's review page.
+                                if selected.contains('\n') || capture::show(&handle, selected.clone()).is_err() {
+                                    route_target(&handle, Target::Capture(selected));
+                                }
                             });
                             return;
                         }
@@ -375,6 +382,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // The capture bar is a moment, not a window to come back to: losing focus puts it away.
+            if window.label() == capture::LABEL && matches!(event, tauri::WindowEvent::Focused(false)) {
+                let _ = window.hide();
+            }
             if window.label() == "notch" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 let _ = window.emit("notch:focus", ());
             }

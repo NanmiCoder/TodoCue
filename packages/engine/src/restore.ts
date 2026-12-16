@@ -18,6 +18,7 @@ const tables = {
   series: 1, tasks: 1, reminders: 1, attachments: 2, periodic_reminders: 4, periodic_occurrences: 4,
   trash_tasks: 5, trash_reminders: 5, trash_attachments: 5, task_workflows: 5, trash_workflows: 5,
   task_checklists: 7, task_stats: 7, trash_task_checklists: 7, trash_task_stats: 7,
+  task_origins: 9, trash_task_origins: 9,
 };
 
 function check(condition: unknown): asserts condition {

@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { RUNTIME_VERSION, type ConnectionInfo } from "@todocue/shared";
 import {
   HelperNotifier,
+  MeetingProbe,
   Scheduler,
   TaskEngine,
   defaultHelperCandidates,
@@ -146,7 +147,9 @@ async function startRuntimeOnce(opts: RuntimeOptions): Promise<RunningRuntime> {
       log: (m) => logger.info(m),
     });
   const notifier = supervisor ? supervisor.track(sink) : sink;
-  const scheduler = new Scheduler({ engine, notifier, tickMs: opts.tickMs, log: (m) => logger.info(m) });
+  // Only a real runtime looks at the camera and microphone; tests and in-memory runtimes never do.
+  const meeting = opts.memory ? undefined : new MeetingProbe();
+  const scheduler = new Scheduler({ engine, notifier, tickMs: opts.tickMs, meeting, log: (m) => logger.info(m) });
   const token = opts.memory ? newSecret() : loadOrCreateToken(paths, newSecret);
   const host = opts.host ?? "127.0.0.1";
   const port = opts.port === 0 || (opts.memory && opts.port === undefined) ? 0 : resolvePort(opts.port);

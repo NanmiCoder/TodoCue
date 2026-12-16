@@ -268,6 +268,22 @@ impl Snapshot {
         (remaining <= 60_000).then(|| 1. - remaining as f32 / 60_000.)
     }
 
+    /// How near the next reminder is: 0 at half an hour or more, rising to 1 as it comes due, in
+    /// 30-second steps. The lens glows with it, so "soon" shows without opening the bar.
+    pub fn approach(&self, now_ms: u64) -> f32 {
+        const WINDOW: u64 = 30 * 60_000;
+        if self.privacy || self.muted(now_ms) {
+            return 0.;
+        }
+        match self.next_reminder.and_then(|at| at.checked_sub(now_ms)) {
+            Some(remaining) if remaining < WINDOW => {
+                let steps = (WINDOW - remaining) / 30_000;
+                steps as f32 / (WINDOW / 30_000) as f32
+            }
+            _ => 0.,
+        }
+    }
+
     pub fn focus(&self, now_ms: u64) -> Option<&Focus> {
         self.focus.as_ref().filter(|focus| focus.left(now_ms) > 0)
     }

@@ -1,12 +1,14 @@
 import { useEffect, useState, useRef } from "react";
 import { useIsPresent } from "motion/react";
 import type { Reminder, Series, Task } from "@todocue/shared";
-import { client } from "./bridge.js";
+import { invoke } from "@tauri-apps/api/core";
+import { client, native } from "./bridge.js";
 import { Icon, type IconName } from "./icons.js";
 import { dateOf, dayLabel, rescheduleUndo, ruleLabel, shiftDate, taskOverdue, zoneLabel } from "./dates.js";
 import { RescheduleDialog } from "./RescheduleDialog.js";
 import { SnoozeDialog } from "./SnoozeDialog.js";
 import { currentReminder } from "./snooze.js";
+import { isAgentOrigin, noteLinks, originLabel, splitPrompt } from "./activityLog.js";
 import { describeError, isVersionConflict } from "./errors.js";
 import type { NotifyInput } from "./toast.js";
 import { taskCommands } from "./taskCommands.js";
@@ -178,6 +180,23 @@ export function Detail({
             )}
           </span>
           <h1>{task.title}</h1>
+          {noteLinks(task.notes).length > 0 && (
+            <div className="detail-links">
+              {noteLinks(task.notes).map(({ url, host }) => (
+                <button key={url} type="button" className="detail-link" title={url}
+                  onClick={() => void (native ? invoke("open_workflow_target", { kind: "https", target: url }) : Promise.resolve(window.open(url, "_blank", "noopener")))
+                    .catch(() => onNotify({ message: text("打不开这个链接", "Couldn’t open this link"), kind: "error" }))}>
+                  <Icon name="open" size={11} />{text(`打开 ${host}`, `Open ${host}`)}
+                </button>
+              ))}
+            </div>
+          )}
+          {task.origin && (
+            <p className={`detail-origin ${isAgentOrigin(task.origin) ? "is-agent" : ""}`}>
+              <Icon name={isAgentOrigin(task.origin) ? "sparkle" : "keyboard"} size={12} />
+              {text(`由 ${originLabel(task.origin, language)} 添加 · ${instant(task.createdAt)}`, `Added by ${originLabel(task.origin, language)} · ${instant(task.createdAt)}`)}
+            </p>
+          )}
           {task.notes && <p>{task.notes}</p>}
         </div>
         {(task.status === "todo" || onTools) && (
@@ -307,6 +326,19 @@ export function Detail({
               {task.status === "todo" && (
                 <>
                   <button
+                    onClick={event => {
+                      event.currentTarget.closest("details")?.removeAttribute("open");
+                      // The app has no model of its own: hand the request to the person's AI assistant,
+                      // which writes the steps back through MCP (todocue_add_checklist_items).
+                      void navigator.clipboard.writeText(splitPrompt(task, language)).then(
+                        () => onNotify({ message: text("已复制，粘贴给你的 AI 助手即可拆成步骤", "Copied. Paste it to your AI assistant to get the steps.") }),
+                        () => onNotify({ message: text("没能复制到剪贴板", "Couldn’t copy to the clipboard"), kind: "error" }),
+                      );
+                    }}
+                  >
+                    <Icon name="sparkle" size={13} /> {text("交给 AI 拆成步骤", "Break into steps with AI")}
+                  </button>
+                  <button
                     disabled={disabled}
                     onClick={event => {
                       event.currentTarget.closest("details")?.removeAttribute("open");
@@ -329,7 +361,6 @@ export function Detail({
                     </button>
                   )}
                   <button
-                    className="danger"
                     disabled={disabled}
                     onClick={() =>
                       void act(
@@ -338,7 +369,7 @@ export function Detail({
                       )
                     }
                   >
-                    {text("取消任务", "Cancel task")}
+                    {text("不做了", "Won't do")}
                   </button>
                 </>
               )}

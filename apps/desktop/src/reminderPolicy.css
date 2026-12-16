@@ -51,3 +51,4 @@
 .reminder-policy .rp-task { display: flex; justify-content: space-between; gap: 8px; }
 .reminder-policy .rp-task span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .reminder-policy .rp-task time { flex: none; }
+.rp-privacy span small { display: block; margin-top: 2px; font-size: 11px; opacity: .7; }

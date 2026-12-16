@@ -24,6 +24,7 @@ import {
   type RuntimeEvent,
   type Series,
   type Task,
+  type ActivityEntry,
   type TodayItem,
   type TodayReason,
   type TodayResult,
@@ -84,7 +85,9 @@ interface PendingEvent {
 
 const SNOOZE_DEFAULT_MINUTES = 10;
 /** Per-task tables that move to and from the trash with their task (each has a `trash_` twin). */
-export const TASK_METADATA = ["task_checklists", "task_stats"] as const;
+export const TASK_METADATA = ["task_checklists", "task_stats", "task_origins"] as const;
+/** Activity older than this is dropped by `maintain()`. */
+export const ACTIVITY_RETENTION_MS = 30 * 24 * 3_600_000;
 /** How long a deleted task stays in the Trash before `maintain()` purges it. */
 export const TRASH_RETENTION_MS = 7 * 24 * 3_600_000;
 
@@ -248,12 +251,79 @@ export class TaskEngine {
     return this.hydrateTask(row);
   }
 
-  private hydrateTask = (row: TaskRow): Task => ({ ...taskFromRow(row), attachments: this.attachments.list(row.id) });
+  private hydrateTask = (row: TaskRow): Task => {
+    const task: Task = { ...taskFromRow(row), attachments: this.attachments.list(row.id) };
+    const origin = this.statement("SELECT origin FROM task_origins WHERE task_id = ?").pluck().get(row.id) as string | undefined;
+    if (origin) task.origin = origin;
+    return task;
+  };
 
   private hydrateRows(rows: TaskRow[]): Task[] {
     if (!rows.length) return [];
-    const attachments = this.attachments.listMany(rows.map(row => row.id));
-    return rows.map(row => ({ ...taskFromRow(row), attachments: attachments.get(row.id) ?? [] }));
+    const ids = rows.map(row => row.id);
+    const attachments = this.attachments.listMany(ids);
+    const origins = new Map((this.statement("SELECT task_id, origin FROM task_origins WHERE task_id IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(ids)) as { task_id: string; origin: string }[]).map(row => [row.task_id, row.origin]));
+    return rows.map(row => {
+      const task: Task = { ...taskFromRow(row), attachments: attachments.get(row.id) ?? [] };
+      const origin = origins.get(row.id);
+      if (origin) task.origin = origin;
+      return task;
+    });
+  }
+
+  /** Mark tasks as made by `origin` (`cli` or `mcp:<client>`), so the desktop can show and undo them. */
+  private stampOrigin(tasks: Task[], origin: string | undefined): void {
+    if (!origin) return;
+    // With agent review on, what an AI client adds waits for the person before joining the lists.
+    const pending = origin.startsWith("mcp") && this.agentReview() ? 1 : 0;
+    const stamp = this.statement("INSERT OR REPLACE INTO task_origins (task_id, origin, created_at, pending) VALUES (?, ?, ?, ?)");
+    for (const task of tasks) {
+      stamp.run(task.id, origin, this.nowIso(), pending);
+      task.origin = origin;
+    }
+  }
+
+  /** Whether tasks created by AI clients wait for confirmation before joining the desktop lists. */
+  agentReview(): boolean {
+    return this.getSetting("agent.review") === "true";
+  }
+
+  setAgentReview(enabled: boolean): boolean {
+    this.setSetting("agent.review", String(enabled));
+    return enabled;
+  }
+
+  /** Ids of AI-created tasks still waiting to be kept. */
+  private pendingReview(): Set<string> {
+    return new Set(this.statement("SELECT task_id FROM task_origins WHERE pending = 1").pluck().all() as string[]);
+  }
+
+  /** Keep an AI-created task: it joins the lists. Discarding one is an ordinary delete. */
+  acceptTask(id: string): Task {
+    return this.tx(() => {
+      const task = this.requireTask(id);
+      this.statement("UPDATE task_origins SET pending = 0 WHERE task_id = ?").run(id);
+      this.queueEvent({ type: "task.updated", id });
+      return task;
+    });
+  }
+
+  /** Record one write made through the CLI or MCP. */
+  recordActivity(entry: { origin: string; action: string; taskId?: string | null; title?: string | null }): void {
+    this.statement("INSERT INTO activity (at, origin, action, task_id, title) VALUES (?, ?, ?, ?, ?)")
+      .run(this.nowIso(), entry.origin, entry.action, entry.taskId ?? null, entry.title ?? null);
+  }
+
+  /** The newest CLI/MCP writes first. */
+  listActivity(limit = 200): ActivityEntry[] {
+    return (this.statement("SELECT id, at, origin, action, task_id, title FROM activity ORDER BY id DESC LIMIT ?")
+      .all(Math.max(1, Math.min(1000, limit))) as { id: number; at: string; origin: string; action: string; task_id: string | null; title: string | null }[])
+      .map(row => ({ id: row.id, at: row.at, origin: row.origin, action: row.action, taskId: row.task_id, title: row.title }));
+  }
+
+  pruneActivity(): number {
+    return this.statement("DELETE FROM activity WHERE at < ?").run(toUtcIso(new Date(this.now().getTime() - ACTIVITY_RETENTION_MS))).changes;
   }
 
   getTask(id: string): Task {
@@ -332,10 +402,11 @@ export class TaskEngine {
     }
   }
 
-  createTask(rawInput: CreateTaskInput): { task: Task; series: Series | null } {
+  createTask(rawInput: CreateTaskInput, opts: { origin?: string } = {}): { task: Task; series: Series | null } {
     const input = CreateTaskInput.parse(rawInput);
     return this.tx(() => {
       const result = this.createTaskRecord(input);
+      this.stampOrigin([result.task], opts.origin);
       if (input.attachments?.length) {
         // Recurrence attachments belong to the first instance, never implicitly to future tasks.
         this.attachments.add(result.task.id, input.attachments, this.nowIso());
@@ -731,7 +802,10 @@ export class TaskEngine {
       const context = this.context();
       const ordering = this.ordering();
       const now = new Date(context.now);
-      const tasks = this.boardTasks(nested);
+      const pending = this.pendingReview();
+      const everything = this.boardTasks(nested);
+      const review = everything.filter(task => pending.has(task.id));
+      const tasks = pending.size ? everything.filter(task => !pending.has(task.id)) : everything;
       this.sortByTask(tasks, (t) => t, now, context.today);
       const today = this.buildToday(tasks, now, ordering);
       const upcoming = tasks.filter(task => (this.planDate(task) ?? "") > context.today);
@@ -739,6 +813,8 @@ export class TaskEngine {
         context, today, next: this.buildNext(tasks, now, today),
         all: this.orderTasks(tasks, "all", ordering),
         upcoming: this.orderTasks(upcoming, "upcoming", ordering), ordering,
+        /** AI-created tasks waiting to be kept (agent review), oldest first. */
+        review,
       };
     });
   }
@@ -1056,7 +1132,7 @@ export class TaskEngine {
     }
   }
 
-  createSeries(rawInput: CreateSeriesInput): { series: Series; tasks: Task[] } {
+  createSeries(rawInput: CreateSeriesInput, opts: { origin?: string } = {}): { series: Series; tasks: Task[] } {
     const input = CreateSeriesInput.parse(rawInput);
     const tz = input.timezone ? assertTimezone(input.timezone) : this.timezone;
     if (input.endDate && input.startDate && compareDates(input.endDate, input.startDate) < 0) {
@@ -1087,6 +1163,7 @@ export class TaskEngine {
       this.writeSeries(series, true);
       this.queueEvent({ type: "series.created", id: series.id });
       const tasks = this.generateInstances(series);
+      this.stampOrigin(tasks.slice(0, 1), opts.origin);
       return { series: this.getSeries(series.id), tasks };
     });
   }
@@ -1419,6 +1496,7 @@ export class TaskEngine {
 
   /** Housekeeping for a long-running runtime: expired idempotency records and Trash. */
   maintain(): { idempotency: number; trash: number } {
+    this.pruneActivity();
     return { idempotency: this.pruneIdempotency(), trash: this.purgeExpiredTrash() };
   }
 

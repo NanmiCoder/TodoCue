@@ -69,6 +69,8 @@ pub struct Light {
     pub phase: f32,
     pub follow: f32,
     pub progress: Option<f32>,
+    /// 0–1: how near the next reminder is (see `Data::approach`).
+    pub approach: f32,
     pub unread: Option<f32>,
     pub sweep: Option<f32>,
     pub pulse: f32,
@@ -106,6 +108,7 @@ pub fn title_opacity(surface: &Surface, now: u64, reduced: bool) -> f32 {
 impl Light {
     pub fn illuminate(&mut self, surface: &Surface, now: u64, reduced: bool, active: bool) {
         if matches!(surface.mode, Mode::Bar | Mode::List) {
+            self.approach = surface.data.approach(now);
             self.progress = surface.data.progress(now).map(|value| {
                 if reduced || !active {
                     (value * 60.).floor() / 60.

@@ -14,6 +14,7 @@ const Workflow = lazy(() => import("./Workflow.js").then(module => ({ default: m
 const ReminderPolicy = lazy(() => import("./ReminderPolicy.js").then(module => ({ default: module.ReminderPolicy })));
 const Protection = lazy(() => import("./Protection.js").then(module => ({ default: module.Protection })));
 const Outlook = lazy(() => import("./Outlook.js").then(module => ({ default: module.Outlook })));
+const Activity = lazy(() => import("./Activity.js").then(module => ({ default: module.Activity })));
 const Updates = lazy(() => import("./Updates.js").then(module => ({ default: module.Updates })));
 
 const tools = {
@@ -29,6 +30,7 @@ const tools = {
   outlook: ["calendar", "Outlook 日历交换", "Outlook calendar", "ICS 导入 导出 import export"],
   policy: ["snooze", "勿扰与隐私", "Quiet hours & privacy", "提醒策略 静音 notifications mute"],
   protection: ["trash", "回收站与备份", "Trash & backups", "恢复 还原 restore"],
+  activity: ["sparkle", "AI 与命令行改动", "AI & command-line changes", "撤销 MCP Claude agent 助手 undo"],
   updates: ["download", "检查更新", "Check for updates", "版本 release"],
 } satisfies Record<string, [IconName, string, string, string?]>;
 
@@ -122,5 +124,6 @@ export function Toolbox(props: ToolboxProps) {
     case "policy": return <div className="tool-page"><ReminderPolicy {...props} /></div>;
     case "protection": return <Protection {...props} />;
     case "updates": return <div className="tool-page"><Updates {...props} /></div>;
+    case "activity": return <Activity {...props} />;
   }
 }

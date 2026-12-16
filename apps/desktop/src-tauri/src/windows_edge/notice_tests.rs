@@ -462,6 +462,10 @@ fn the_final_minute_circles_the_lens_clockwise_on_all_edges_even_outside_today()
     let mut board = board();
     board["today"]["items"] = json!([]);
     let data = Snapshot::read(&board, &state(), NOW - 100_000).unwrap();
+    assert_eq!(data.approach(NOW - 30 * 60_000), 0.);
+    assert_eq!(data.approach(NOW - 15 * 60_000), 0.5);
+    assert_eq!(data.approach(NOW - 30_000), 59. / 60.);
+    assert_eq!(data.approach(NOW + 1), 0.);
     assert_eq!(data.progress(NOW - 60_001), None);
     assert_eq!(data.progress(NOW - 60_000), Some(0.));
     assert_eq!(data.progress(NOW - 30_000), Some(0.5));

@@ -30,7 +30,11 @@ export type IconName =
   | "skip"
   | "download"
   | "power"
-  | "globe";
+  | "globe"
+  | "timeline"
+  | "sparkle"
+  | "keyboard"
+  | "tray";
 const paths: Record<IconName, string> = {
   sun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
   list: "M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1",
@@ -65,6 +69,10 @@ const paths: Record<IconName, string> = {
   skip: "M5 5l9 7-9 7V5M18 5v14",
   download: "M12 4v11m-5-5 5 5 5-5M5 20h14",
   power: "M12 3v8M7 6.5a7 7 0 1 0 10 0",
+  timeline: "M6 3v18M10 5h9v5h-9zM10 14h6v5h-6z",
+  sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6z",
+  keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10",
+  tray: "M3 13l3-8h12l3 8v6H3zM3 13h5l1 2h6l1-2h5",
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3.5 12h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9",
 };
 export function Icon({

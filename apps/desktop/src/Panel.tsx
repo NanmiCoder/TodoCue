@@ -1,5 +1,5 @@
 import { useReducedMotion } from "./useReducedMotion.js";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,6 +18,15 @@ import {
 import { phrases, translate } from "./i18n.js";
 import { failureOf, isNotFound } from "./errors.js";
 import { platform } from "./platform.js";
+import { localInstant } from "./timeline.js";
+import { TriageDeck } from "./TriageDeck.js";
+import { AgentReview } from "./AgentReview.js";
+import { KeyCard } from "./KeyCard.js";
+import { DayClear } from "./DayClear.js";
+import { Welcome, welcomeDue } from "./Welcome.js";
+import { dropTask, fileBase64 } from "./dropIn.js";
+import { keysBelongElsewhere, listKey, ROW_SELECTOR, stepFocus } from "./listKeys.js";
+import { leftovers, markTriaged, moveTo, overdueTasks, triageDue, triageTarget, type TriageChoice } from "./triage.js";
 import type { UndoAction } from "./toast.js";
 import { afterTaskDeleted, removeTolerantly } from "./deletion.js";
 import { latestTask as latestOf } from "./taskLookup.js";
@@ -105,6 +114,54 @@ export function Panel() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [panelPinned, setPanelPinned] = useState(false);
   const [completedExpanded, setCompletedExpanded] = useState(false);
+  /** The card-by-card cleanup, and a counter that re-reads the "already triaged today" mark. */
+  const [triage, setTriage] = useState<{ kind: "morning" | "overdue"; tasks: Task[] } | null>(null);
+  const [, setTriageMark] = useState(0);
+  const [keyCard, setKeyCard] = useState(false);
+  /** Shown once when the last open task of today is completed from this panel. */
+  const [dayClear, setDayClear] = useState(false);
+  const [, setWelcomeMark] = useState(0);
+  /** Something from outside (files, a link, text) is being dragged over the list. */
+  const [dropping, setDropping] = useState(false);
+  const takesDrop = (event: ReactDragEvent) => route === "list" && connection.online &&
+    [...event.dataTransfer.types].some((type) => type === "Files" || type === "text/uri-list" || type === "text/plain");
+  const acceptDrop = async (event: ReactDragEvent) => {
+    const today = boardRef.current?.context.today;
+    if (!today) return;
+    const files = await Promise.all([...event.dataTransfer.files].map(async (file) => ({
+      name: file.name, type: file.type, size: file.size, dataBase64: file.size <= 10 * 1024 * 1024 ? await fileBase64(file) : undefined,
+    })));
+    const dropped = dropTask({ files, uri: event.dataTransfer.getData("text/uri-list"), text: event.dataTransfer.getData("text/plain") }, today, settings.language);
+    if (!dropped) return;
+    if (dropped.kind === "problem") notify({ message: dropped.message, kind: "error" });
+    else if (dropped.kind === "lines") beginCapture(dropped.text, false);
+    else void run(async () => {
+      const { task } = await client.createTask(dropped.input);
+      notify({ message: phrases(settings.language).addedTask(task.title) });
+    });
+  };
+  const remainingToday = useRef<number | null>(null);
+  const [todayLayout, setTodayLayout] = useState<"list" | "timeline">(() =>
+    localStorage.getItem("todocue.todayLayout") === "timeline" ? "timeline" : "list");
+  const chooseTodayLayout = (layout: "list" | "timeline") => {
+    setTodayLayout(layout);
+    localStorage.setItem("todocue.todayLayout", layout);
+  };
+  /** The timeline's drop: plan the task at that minute today, with undo back to its old plan. */
+  const scheduleAt = (task: Task, minutes: number) => run(async () => {
+    const today = boardRef.current?.context.today;
+    if (!today) return;
+    const { task: after } = await client.updateTask(task.id, {
+      expectedVersion: task.version,
+      scheduledDate: null,
+      scheduledAt: localInstant(today, minutes),
+    });
+    const time = localInstant(today, minutes).slice(11);
+    notify({
+      message: phrases(settings.language).plannedFor(time),
+      undo: rescheduleUndo(task, after),
+    });
+  });
   const [captureSeed, setCaptureSeed] = useState({ text: "", quick: false });
   const [pendingReschedule, setPendingReschedule] = useState<{ task: Task; date: string; locked?: boolean } | null>(null);
   const [selected, setSelected] = useState<Task | undefined>();
@@ -444,6 +501,37 @@ export function Panel() {
   const windowsHome = platform === "windows" && route === "list";
   const smartQuick = windowsHome && !!quick.trim() && isSmartCapture(quick);
   const showNext = view === "today" && next && (platform !== "windows" || !board?.today.items.some(item => item.task.id === next.id));
+  useEffect(() => {
+    const remaining = board?.today.items.length ?? null;
+    const before = remainingToday.current;
+    remainingToday.current = remaining;
+    // Only a change seen live (not a board that opens already empty), and only with something done.
+    if (before !== null && before > 0 && remaining === 0 && (board?.today.completed.length ?? 0) > 0) setDayClear(true);
+  }, [board]);
+  const triageOffer = route === "list" && view === "today" && !triage && triageDue(board);
+  const finishTriage = (kind: "morning" | "overdue", handled: number) => {
+    const today = boardRef.current?.context.today;
+    if (today && kind === "morning") markTriaged(today);
+    setTriageMark((value) => value + 1);
+    setTriage(null);
+    if (handled) notify({ message: phrases(settings.language).sortedTasks(handled) });
+  };
+  const chooseTriage = (task: Task, choice: TriageChoice) => run(async () => {
+    const current = latestOf(boardRef.current, task);
+    const today = boardRef.current!.context.today;
+    if (choice === "drop") await taskCommands.cancel(current);
+    else await client.updateTask(current.id, moveTo(current, triageTarget(choice, today), today));
+  });
+  const allLeftoversToday = () => run(async () => {
+    const snapshot = boardRef.current!;
+    for (const task of leftovers(snapshot)) {
+      const current = latestOf(snapshot, task);
+      await client.updateTask(current.id, moveTo(current, snapshot.context.today, snapshot.context.today));
+    }
+    markTriaged(snapshot.context.today);
+    setTriageMark((value) => value + 1);
+    notify({ message: translate(settings.language)("triageAllMoved") });
+  });
   const addDate =
     route === "calendar" ? calendarState.selected : board?.context.today;
   async function complete(task: Task, feedbackDone = false) {
@@ -516,6 +604,38 @@ export function Panel() {
     );
   }
   const rowActions: RowActions = { openTask, openTaskMenu, complete };
+  // Single-key list control, installed once; everything it touches is read when the key is pressed.
+  const listKeyState = useRef({ route, triage, keyCard, setView, focusQuickAdd: () => quickAdd.input.current?.focus() });
+  listKeyState.current = { route, triage, keyCard, setView, focusQuickAdd: () => quickAdd.input.current?.focus() };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const state = listKeyState.current;
+      if (state.route !== "list" || state.triage || state.keyCard || event.defaultPrevented) return;
+      if (keysBelongElsewhere(document.activeElement) || document.querySelector(".context-menu, .header-menu, dialog[open]")) return;
+      const intent = listKey(event);
+      if (!intent) return;
+      if (intent.kind === "help") setKeyCard(true);
+      else if (intent.kind === "type") state.focusQuickAdd();
+      else if (intent.kind === "view") state.setView(intent.view);
+      else if (intent.kind === "move") {
+        const next = stepFocus([...document.querySelectorAll<HTMLElement>(ROW_SELECTOR)], document.activeElement, intent.by);
+        if (!next) return;
+        next.focus();
+        next.scrollIntoView({ block: "nearest" });
+      } else {
+        const id = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-task-id]")?.dataset.taskId;
+        const snapshot = boardRef.current;
+        const task = id && [...(snapshot?.all ?? []), ...(snapshot?.today.completed ?? [])].find((item) => item.id === id);
+        if (!task) return;
+        if (intent.action === "complete") void (task.status === "todo" ? complete(task, true) : stableMenuCommands.reopen(task));
+        else if (task.status === "todo" || intent.action === "edit" || intent.action === "requestDelete") stableMenuCommands[intent.action](task);
+      }
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // A menu belongs to the page it was opened on, and its items were built for one connection state.
   useEffect(() => contextMenu.close(), [route, connection.online]);
   function requestDelete(task: Task) {
@@ -562,6 +682,7 @@ export function Panel() {
       revealRef={route === "list" ? quickReveal : undefined}
       windowsHome={windowsHome}
       smart={smartQuick}
+      clock={board?.context}
       addDate={addDate}
       today={board?.context.today}
       hasBoard={!!board}
@@ -577,7 +698,10 @@ export function Panel() {
     />
   );
   return (
-    <main className="panel-shell" data-route={route}
+    <main className={`panel-shell ${dropping ? "is-dropping" : ""}`} data-route={route}
+      onDragOver={(event) => { if (!takesDrop(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; if (!dropping) setDropping(true); }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); }}
+      onDrop={(event) => { if (!takesDrop(event)) return; event.preventDefault(); setDropping(false); void acceptDrop(event); }}
       onPointerDownCapture={(event) => {
         if (native && platform === "windows" && event.target instanceof Element &&
             needsPanelFocus(event.currentTarget, event.target))
@@ -695,6 +819,7 @@ export function Panel() {
             navigate("calendar");
           }}
           onClose={() => setMenuOpen(false)}
+          onKeyCard={() => setKeyCard(true)}
           onNewTask={() => edit()}
           onNewPeriodic={() => editPeriodic()}
           onNavigate={navigate}
@@ -754,6 +879,34 @@ export function Panel() {
                         {t("savingMove")}
                       </div>
                     )}
+                    {board && welcomeDue(board) && (
+                      <Welcome
+                        board={board}
+                        language={settings.language}
+                        disabled={!connection.online || saving}
+                        onFocusInput={() => quickAdd.input.current?.focus()}
+                        onRemind={(task, at) => run(() => client.updateTask(task.id, { expectedVersion: latestOf(boardRef.current, task).version, reminderAt: at }))}
+                        onFinish={() => setWelcomeMark((value) => value + 1)}
+                      />
+                    )}
+                    {!!board?.review?.length && (
+                      <AgentReview
+                        tasks={board.review}
+                        language={settings.language}
+                        today={board.context.today}
+                        disabled={!connection.online || saving}
+                        reduced={!!reduced}
+                        onOpen={openTask}
+                        onKeep={(task) => void run(() => client.acceptTask(task.id))}
+                        onDiscard={(task) => void run(async () => {
+                          await client.deleteTask(task.id, { expectedVersion: task.version });
+                          notify({ message: translate(settings.language)("movedToTrash") });
+                        })}
+                        onKeepAll={() => void run(async () => {
+                          for (const task of boardRef.current?.review ?? []) await client.acceptTask(task.id);
+                        })}
+                      />
+                    )}
                     <PanelNext
                       next={next}
                       show={!!showNext}
@@ -793,6 +946,13 @@ export function Panel() {
                       notify={notify}
                       onFocusQuickAdd={() => quickAdd.input.current?.focus()}
                       onViewCompleted={() => navigate("completed")}
+                      triageOffer={triageOffer ? leftovers(board).length : 0}
+                      onTriage={(kind) => setTriage({ kind, tasks: kind === "morning" ? leftovers(board) : overdueTasks(board) })}
+                      onTriageAllToday={() => void allLeftoversToday()}
+                      onTriageDismiss={() => finishTriage("morning", 0)}
+                      todayLayout={todayLayout}
+                      onTodayLayout={chooseTodayLayout}
+                      onSchedule={scheduleAt}
                       actions={rowActions}
                     />
                   </motion.div>
@@ -1024,6 +1184,31 @@ export function Panel() {
           </RouteSurface>
         </AnimatePresence>
       </div>
+      <AnimatePresence>
+        {dayClear && board && (
+          <DayClear key="clear" completed={board.today.completed.length} language={settings.language} reduced={!!reduced}
+            onDone={() => setDayClear(false)} />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {keyCard && <KeyCard key="keys" language={settings.language} onClose={() => setKeyCard(false)} />}
+      </AnimatePresence>
+      <AnimatePresence>
+        {triage && board && (
+          <TriageDeck
+            key={triage.kind}
+            tasks={triage.tasks}
+            today={board.context.today}
+            language={settings.language}
+            reduced={!!reduced}
+            title={triage.kind === "morning"
+              ? translate(settings.language)("triageMorningTitle")
+              : translate(settings.language)("triageOverdueTitle")}
+            onChoose={chooseTriage}
+            onClose={(handled) => finishTriage(triage.kind, handled)}
+          />
+        )}
+      </AnimatePresence>
       <PanelToast
         toast={toast}
         route={route}

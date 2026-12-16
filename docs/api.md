@@ -18,6 +18,10 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
   `INVALID_STATE`(409) `IDEMPOTENCY_MISMATCH`(422) `UNAVAILABLE`(503) `INTERNAL`(500).
 - Writes may send `Idempotency-Key: <string>`; a replay with the same key + same body returns the
   original response, a different body returns `IDEMPOTENCY_MISMATCH`.
+- Writes may send `X-TodoCue-Origin: cli` or `X-TodoCue-Origin: mcp:<client name>` (letters, digits,
+  space, `.`, `(`, `)`, `-`, `_`; at most 60 after `mcp:`). The CLI and MCP server send it. A task created
+  with it carries `origin`, and each successful write is recorded for `GET /v1/activity`. Other values
+  are ignored; the desktop app sends none.
 - Optimistic concurrency: mutating task/series calls accept `expectedVersion`; a stale value returns
   `VERSION_CONFLICT` with `{ id, expectedVersion, currentVersion }`.
 
@@ -41,9 +45,23 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
   "status": "todo|done|cancelled|skipped", "completedAt": null,
   "seriesId": null, "occurrenceDate": null,
   "attachments": [],
+  "origin": "mcp:claude-code",
   "version": 1, "createdAt": "…Z", "updatedAt": "…Z"
 }
 ```
+
+`origin` is present only on tasks created through the CLI (`cli`) or an MCP client (`mcp:<name>`); it moves
+to and from the Trash with the task. For a series only the first instance carries it.
+
+`GET /v1/activity?limit=200` returns `{ entries: [{ id, at, origin, action, taskId, title }] }`, newest
+first (limit 1–1000). `action` is `create`, `create_series`, `update`, `delete`, `complete`, `reopen`,
+`cancel`, `skip`, `snooze`, `stop_series`, `periodic` or `checklist`. Replayed idempotent requests are not
+recorded again. Entries older than 30 days are dropped; backups do not include them.
+
+`GET /v1/agent-review` and `PUT /v1/agent-review` (`{ enabled: boolean }`) read and set whether tasks created by an
+MCP client wait for the person. While on, such a task is left out of `/v1/board`'s `today`, `next`, `all` and
+`upcoming` and listed in `board.review` instead; `POST /v1/tasks/:id/accept` keeps it (it then joins the lists),
+and an ordinary `DELETE` discards it. Its reminder is delivered as usual. CLI-created tasks never wait.
 
 ## Endpoints
 
@@ -94,7 +112,7 @@ The following authenticated routes use the same data directory as `/v1/board`. T
 
 | Method | Path | Request / result |
 | --- | --- | --- |
-| GET, PATCH | `/v1/reminder-policy` | Patch at least one of `privacy` (boolean), `minutes` (30 or 60), `until` (ISO instant or `null` to end the current quiet period), `workdays` (`{start,end}` in `HH:mm` or `null`). Do not combine `minutes` and `until`. Returns `{policy,quietUntil,quietStartsAt,focusUntil,timezone}`. |
+| GET, PATCH | `/v1/reminder-policy` | Patch at least one of `privacy` (boolean), `meetingQuiet` (boolean, default on: on Windows, while a camera or microphone is in use, ordinary reminders are held a minute at a time and then delivered together; urgent ones are not held), `minutes` (30 or 60), `until` (ISO instant or `null` to end the current quiet period), `workdays` (`{start,end}` in `HH:mm` or `null`). Do not combine `minutes` and `until`. Returns `{policy,quietUntil,quietStartsAt,focusUntil,timezone}`. |
 | GET | `/v1/desktop/state` | Returns `{privacy,quiet,focus,unhandled}`. Focus is null or `{title,remainingSeconds,autoPause,paused}`. A private title is blank. Quiet includes a running focus timer. Each entry in `unhandled` contains only `{id,taskId,fireAt}`. The array is empty while private or quiet. |
 | GET | `/v1/focus` | `{active,last}`. Use the active session's `id` and `version` for commands. |
 | POST | `/v1/focus/start` | `{minutes,taskId?,autoPause?,language?}`. Duration is 1–1440 minutes. Omit the task or set it to `null` for a free session. |

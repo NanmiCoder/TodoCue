@@ -233,6 +233,16 @@ export async function panelBackdrop(): Promise<"mica" | "none"> {
   return native && platform === "windows" ? invoke<"mica" | "none">("panel_backdrop").catch(() => "none" as const) : "none";
 }
 
+/** The quick-capture bar's host calls (no-ops in a plain browser). */
+export async function captureHide() { if (native) await invoke("capture_hide"); }
+export async function captureResize(height: number) { if (native) await invoke("capture_resize", { height }); }
+export async function captureClipboard(): Promise<string | null> {
+  return native ? invoke<string | null>("capture_clipboard").catch(() => null) : null;
+}
+export async function onCaptureShow(handler: (seed: string) => void): Promise<() => void> {
+  return native ? listen<string>("capture:show", (event) => handler(event.payload ?? "")) : () => {};
+}
+
 export async function canShowNotch() {
   return native ? invoke<boolean>("notch_available") : true;
 }

@@ -436,3 +436,20 @@ body[data-platform="windows"][data-surface="panel"] {
     & .desktop-controls button { gap: 4px; }
   }
 }
+body[data-platform="windows"][data-surface="panel"] {
+  & .today-mode { margin-top: 6px; }
+  & .tl-now span, & .tl-drop span { color: #fff; }
+  & .tl-block-title { color: var(--win-ink); }
+}
+body[data-platform="windows"][data-surface="panel"] {
+  & .triage { background: var(--win-surface); border: 1px solid var(--win-line); color: var(--win-ink); box-shadow: var(--dg-shadow); }
+  & .triage-prompt { border: 1px solid color-mix(in srgb, var(--dg-brand) 28%, var(--dg-paper)); background: color-mix(in srgb, var(--dg-brand) 7%, var(--dg-paper)); }
+  & .triage-prompt-actions > .triage-prompt-main { color: #fff; background: var(--dg-brand); }
+}
+body[data-platform="windows"][data-surface="panel"] {
+  & .quick-chips { padding: 6px 2px 2px 52px; }
+  & .quick-chip.is-when { color: var(--dg-accent); background: color-mix(in srgb, var(--dg-brand) 10%, var(--dg-paper)); }
+}
+body[data-platform="windows"][data-surface="panel"] {
+  & .key-card { background: var(--win-surface); border: 1px solid var(--win-line); box-shadow: var(--dg-shadow); color: var(--win-ink); }
+}

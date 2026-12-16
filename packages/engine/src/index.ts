@@ -8,6 +8,7 @@ export * from "./rows.js";
 export * from "./periodic.js";
 export * from "./focus.js";
 export * from "./reminderPolicy.js";
+export * from "./meeting.js";
 export * from "./protection.js";
 export * from "./checklists.js";
 export * from "./planner.js";

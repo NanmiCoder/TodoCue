@@ -285,6 +285,16 @@ impl<'pixels> Canvas<'pixels> {
         let lens_size = size * (1. + light.rebound + 0.12 * light.pulse);
         if let Some(progress) = light.progress {
             self.countdown([center_x, center_y], lens_size + 3.5, progress);
+        } else if light.approach > 0. {
+            // A reminder within half an hour: a halo that warms up as it nears (the last minute is
+            // the countdown arc instead).
+            let warmth = light.approach.clamp(0., 1.);
+            self.ring(
+                [center_x, center_y],
+                lens_size + 3.,
+                0.9 + 0.8 * warmth,
+                mix(0x3d2a20, 0xff8a50, 0.25 + 0.75 * warmth),
+            );
         }
         if light.pulse > 0. {
             self.ring(
