@@ -11,6 +11,8 @@ export type MenuItem =
       danger?: boolean;
       /** Already formatted for the platform, e.g. `formatMenuShortcut(["mod", "N"])`. */
       shortcut?: string;
+      /** A key that picks this item while the menu is open (matched case-insensitively). */
+      accessKey?: string;
       disabled?: boolean;
       onSelect: () => void;
     };

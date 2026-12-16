@@ -88,6 +88,19 @@ export const TASK_METADATA = ["task_checklists", "task_stats"] as const;
 /** How long a deleted task stays in the Trash before `maintain()` purges it. */
 export const TRASH_RETENTION_MS = 7 * 24 * 3_600_000;
 
+interface SortKey {
+  status: number;
+  finished: string;
+  future: boolean;
+  futureDate: string;
+  group: number;
+  priority: number;
+  due: string | null;
+  plan: string | null;
+  createdAt: string;
+  id: string;
+}
+
 export class TaskEngine {
   readonly db: SqliteDatabase;
   readonly clock: Clock;
@@ -635,7 +648,7 @@ export class TaskEngine {
     }
     const now = this.now();
     const today = localDateOf(now, this.timezone);
-    tasks.sort((a, b) => this.compareTasks(a, b, now, today));
+    this.sortByTask(tasks, (t) => t, now, today);
     tasks = this.orderTasks(tasks, q.view ?? "all");
     if (q.limit) tasks = tasks.slice(0, q.limit);
     return tasks;
@@ -719,7 +732,7 @@ export class TaskEngine {
       const ordering = this.ordering();
       const now = new Date(context.now);
       const tasks = this.boardTasks(nested);
-      tasks.sort((left, right) => this.compareTasks(left, right, now, context.today));
+      this.sortByTask(tasks, (t) => t, now, context.today);
       const today = this.buildToday(tasks, now, ordering);
       const upcoming = tasks.filter(task => (this.planDate(task) ?? "") > context.today);
       return {
@@ -816,6 +829,12 @@ export class TaskEngine {
   // Ordering / today / next
   // ---------------------------------------------------------------------
 
+  private planKey(t: Task): string | null {
+    const date = this.planDate(t);
+    if (date === null) return null;
+    return t.scheduledAt ? `${date}|0|${t.scheduledAt}` : `${date}|1`;
+  }
+
   private dueKey(t: Task): string | null {
     if (t.dueAt) return t.dueAt;
     if (t.dueDate) return `${t.dueDate}T99`; // date-level due sorts after instants on the same day
@@ -856,36 +875,56 @@ export class TaskEngine {
   private static groupRank: Record<NextGroup, number> = { overdue: 0, due_today: 1, scheduled_reached: 2, unscheduled: 3 };
   private static statusRank: Record<Task["status"], number> = { todo: 0, done: 1, skipped: 2, cancelled: 3 };
 
-  private compareTasks(a: Task, b: Task, now: Date, today: string): number {
-    const nowIso = toUtcIso(now);
-    if (a.status !== b.status) return TaskEngine.statusRank[a.status] - TaskEngine.statusRank[b.status];
-    if (a.status !== "todo") return (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt);
+/** Everything the runtime order looks at, derived once per task instead of once per comparison. */
+  private sortKey(t: Task, nowIso: string, today: string): SortKey {
+    const future = t.status === "todo" && this.scheduledInFuture(t, nowIso, today);
+    return {
+      status: TaskEngine.statusRank[t.status],
+      finished: t.status === "todo" ? "" : t.completedAt ?? t.updatedAt,
+      future,
+      futureDate: future ? this.planDate(t) ?? "" : "",
+      group: t.status === "todo" ? TaskEngine.groupRank[this.groupOf(t, nowIso, today)] : 0,
+      priority: priorityRank[t.priority],
+      due: this.dueKey(t),
+      plan: this.planKey(t),
+      createdAt: t.createdAt,
+      id: t.id,
+    };
+  }
+
+  private static compareKeys(a: SortKey, b: SortKey): number {
+    if (a.status !== b.status) return a.status - b.status;
+    if (a.status !== 0) return b.finished.localeCompare(a.finished);
     // Future-scheduled tasks sort after everything currently actionable, by their plan date.
-    const fa = this.scheduledInFuture(a, nowIso, today);
-    const fb = this.scheduledInFuture(b, nowIso, today);
-    if (fa !== fb) return fa ? 1 : -1;
-    if (fa && fb) {
-      const pa = this.planDate(a) ?? "", pb = this.planDate(b) ?? "";
-      if (pa !== pb) return pa < pb ? -1 : 1;
+    if (a.future !== b.future) return a.future ? 1 : -1;
+    if (a.future && a.futureDate !== b.futureDate) return a.futureDate < b.futureDate ? -1 : 1;
+    if (a.group !== b.group) return a.group - b.group;
+    if (a.priority !== b.priority) return b.priority - a.priority;
+    if (a.due !== b.due) {
+      if (a.due === null) return 1;
+      if (b.due === null) return -1;
+      return a.due < b.due ? -1 : 1;
     }
-    const ga = TaskEngine.groupRank[this.groupOf(a, nowIso, today)];
-    const gb = TaskEngine.groupRank[this.groupOf(b, nowIso, today)];
-    if (ga !== gb) return ga - gb;
-    const pr = priorityRank[b.priority] - priorityRank[a.priority];
-    if (pr !== 0) return pr;
-    const da = this.dueKey(a), db = this.dueKey(b);
-    if (da !== db) {
-      if (da === null) return 1;
-      if (db === null) return -1;
-      return da < db ? -1 : 1;
-    }
-    const pa = this.planDate(a), pb = this.planDate(b);
-    if (pa !== pb) {
-      if (pa === null) return 1;
-      if (pb === null) return -1;
-      return pa < pb ? -1 : 1;
+    // Plans compare as a timeline: by day, then on the same day the tasks with a clock time first,
+    // earliest first (a 07:00 run must not sit below a 16:30 meeting), then the date-only ones.
+    if (a.plan !== b.plan) {
+      if (a.plan === null) return 1;
+      if (b.plan === null) return -1;
+      return a.plan < b.plan ? -1 : 1;
     }
     return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id.localeCompare(b.id);
+  }
+
+  /** Sort items by their task in runtime order, computing each task's key once. */
+  private sortByTask<Item>(items: Item[], task: (item: Item) => Task, now: Date, today: string, first?: (a: Item, b: Item) => number): Item[] {
+    const nowIso = toUtcIso(now);
+    const keys = new Map<Task, SortKey>();
+    const key = (t: Task) => {
+      let k = keys.get(t);
+      if (!k) keys.set(t, k = this.sortKey(t, nowIso, today));
+      return k;
+    };
+    return items.sort((a, b) => first?.(a, b) || TaskEngine.compareKeys(key(task(a)), key(task(b))));
   }
 
   private openTasks(): Task[] {
@@ -914,7 +953,7 @@ export class TaskEngine {
       items.push({ task: t, reasons, section });
     }
     const sectionRank = { overdue: 0, must: 1, scheduled: 2 } as const;
-    items.sort((a, b) => sectionRank[a.section] - sectionRank[b.section] || this.compareTasks(a.task, b.task, now, today));
+    this.sortByTask(items, (item) => item.task, now, today, (a, b) => sectionRank[a.section] - sectionRank[b.section]);
     const ordered = this.orderTasks(items.map(i => i.task), "today", ordering);
     const positions = new Map(ordered.map((t, i) => [t.id, i]));
     items.sort((a, b) => positions.get(a.task.id)! - positions.get(b.task.id)!);
@@ -940,7 +979,7 @@ export class TaskEngine {
       const group = this.groupOf(t, nowIso, today);
       candidates.push({ task: t, group, reason: this.describeReason(t, group, today) });
     }
-    candidates.sort((a, b) => this.compareTasks(a.task, b.task, now, today));
+    this.sortByTask(candidates, (item) => item.task, now, today);
     const todayIds = todayResult.items.map(i => i.task.id);
     const positions = new Map(todayIds.map((id, i) => [id, i]));
     candidates.sort((a, b) => (positions.get(a.task.id) ?? Number.MAX_SAFE_INTEGER) - (positions.get(b.task.id) ?? Number.MAX_SAFE_INTEGER));

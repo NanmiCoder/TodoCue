@@ -1,6 +1,8 @@
-import { motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { Icon, type IconName } from "./icons.js";
-import type { NotificationBanner } from "./notificationBanner.js";
+import { bannerShortLabel, type NotificationBanner } from "./notificationBanner.js";
+import { runtimeProblem } from "./runtimeProblem.js";
 import { motionTokens } from "./tokens.js";
 
 /** Shared empty / offline / missing states, so every page speaks the same way. */
@@ -16,11 +18,13 @@ export function OfflineBanner({
   onRetry: () => void;
 }) {
   const en = language === "en";
+  // A known cause is said outright, with what to do; the raw text stays in the tooltip.
+  const problem = runtimeProblem(message, language);
   return (
     <div className="offline-banner" role="status" title={message}>
       <div className="offline-banner-text">
-        <strong>{en ? "Can’t reach the TodoCue service" : "无法连接 TodoCue 后台服务"}</strong>
-        <span>{en ? "Showing the last data. Changes are paused." : "显示上次数据，已暂停写入"}</span>
+        <strong>{problem?.reason ?? (en ? "Can’t reach the TodoCue service" : "无法连接 TodoCue 后台服务")}</strong>
+        <span>{problem?.advice ?? (en ? "Showing the last data. Changes are paused." : "显示上次数据，已暂停写入")}</span>
       </div>
       <button type="button" className="offline-retry" disabled={retrying} onClick={onRetry}>
         {en ? "Retry" : "重试"}
@@ -116,12 +120,80 @@ export function emptyCopy(view: View, searching: boolean, completedToday: number
  * The panel's standing notification strip: one line about why reminders may not reach the person and
  * at most one button. It is not a layer (no Esc handling); the button is an ordinary tab stop.
  */
-export function NotificationStrip({ banner, busy, reduced, language, onAction }: {
+/**
+ * A notification problem as a badge (dot plus a short name) that never moves the list: the full
+ * explanation and its one action open in a small card next to it ("feedback does not push the
+ * layout", docs/design/dial.md). Esc or a press elsewhere closes the card.
+ */
+export function NotificationBadge({ banner, busy, reduced, language, onAction, placement }: {
   banner: NotificationBanner;
   busy: boolean;
   reduced: boolean;
   language: string;
   onAction: (type: NonNullable<NotificationBanner["action"]>["type"]) => void;
+  /** Which way the card opens: up from a footer, down from the header. */
+  placement: "up" | "down";
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const label = bannerShortLabel(banner, language);
+  useEffect(() => {
+    if (!open) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+    };
+    const press = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("pointerdown", press, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("pointerdown", press, true);
+    };
+  }, [open]);
+  return (
+    <div className={`notify-badge notify-${banner.severity}`} data-placement={placement} ref={root}>
+      <button
+        type="button"
+        className="notify-badge-button"
+        aria-expanded={open}
+        aria-label={`${label}: ${banner.message}`}
+        title={banner.message}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="notify-badge-icon"><Icon name="bell" size={14} /><i className="notify-dot" /></span>
+        <span className="notify-badge-label">{label}</span>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <NotificationStrip
+            banner={banner}
+            busy={busy}
+            reduced={reduced}
+            language={language}
+            placement={placement}
+            onAction={(type) => {
+              onAction(type);
+              if (type !== "retry") setOpen(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export function NotificationStrip({ banner, busy, reduced, language, onAction, placement = "down" }: {
+  banner: NotificationBanner;
+  busy: boolean;
+  reduced: boolean;
+  language: string;
+  onAction: (type: NonNullable<NotificationBanner["action"]>["type"]) => void;
+  placement?: "up" | "down";
 }) {
   const en = language === "en";
   const { action } = banner;
@@ -131,7 +203,7 @@ export function NotificationStrip({ banner, busy, reduced, language, onAction }:
       className={`tile graphite notify-strip notify-${banner.severity}`}
       role="status"
       aria-label={en ? "Notification status" : "通知状态"}
-      style={{ originY: 0 }}
+      style={{ originY: placement === "up" ? 1 : 0 }}
       initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: reduced ? 1 : 0.96 }}

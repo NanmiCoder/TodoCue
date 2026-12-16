@@ -10,13 +10,15 @@ type View = "today" | "upcoming" | "all";
  * project (the "no project" group last, and always present in "all" unless searching). A drag in
  * progress is projected onto them.
  */
-export function panelGroups({ board, view, search, t, language, drag }: {
+export function panelGroups({ board, view, search, t, language, drag, exclude }: {
   board: Board | null;
   view: View;
   search: string;
   t: (key: TextKey) => string;
   language: string;
   drag: DragProjection | null;
+  /** A task shown elsewhere on the page (today's "next" card); left out of today's groups. */
+  exclude?: string;
 }) {
   const listTasks = (view === "upcoming" ? board?.upcoming : board?.all) ?? [];
   const matching = listTasks.filter(
@@ -47,8 +49,9 @@ export function panelGroups({ board, view, search, t, language, drag }: {
           label: t(section as "overdue" | "must" | "scheduled"),
           tasks:
             board?.today.items
-              .filter((item) => item.section === section)
+              .filter((item) => item.section === section && item.task.id !== exclude)
               .map((item) => item.task) ?? [],
+          headId: board?.today.items.find((item) => item.section === section)?.task.id === exclude ? exclude : undefined,
         }))
       : groupKeys.map((key) => ({
           key,

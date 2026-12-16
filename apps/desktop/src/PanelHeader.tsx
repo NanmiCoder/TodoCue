@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Board } from "@todocue/client";
 import { client, exportJson, hidePanel, quitApp, startDrag, type ConnectionState } from "./bridge.js";
@@ -17,7 +17,8 @@ import type { PanelRoute as Route } from "./panelVisibility.js";
 type View = "today" | "upcoming" | "all";
 
 /**
- * The header tile: the brand row (back, tools, calendar, pin, more, hide), then either the view
+ * The header tile: the brand row (back, tools, more, hide; calendar and pin live in the "more"
+ * menu, and a pinned panel marks the "more" button), then either the view
  * switch with today's count or the current page's title, and the offline banner when disconnected.
  */
 export function PanelHeader({
@@ -32,7 +33,7 @@ export function PanelHeader({
   count,
   completed,
   pinned,
-  onTogglePin,
+  notice,
   menuOpen,
   onToggleMenu,
   editingPeriodic,
@@ -42,7 +43,6 @@ export function PanelHeader({
   onRetry,
   onBack,
   onNavigate,
-  onOpenCalendar,
   onError,
 }: {
   route: Route;
@@ -56,7 +56,8 @@ export function PanelHeader({
   count: number;
   completed: number;
   pinned: boolean;
-  onTogglePin: () => void;
+  /** A notification problem, as a badge in the brand row (macOS; Windows shows it in the footer). */
+  notice?: ReactNode;
   menuOpen: boolean;
   onToggleMenu: () => void;
   /** The periodic form is editing an existing rule (not making a new one). */
@@ -68,7 +69,6 @@ export function PanelHeader({
   onRetry: () => void;
   onBack: () => void;
   onNavigate: (route: Route) => void;
-  onOpenCalendar: () => void;
   onError: (message: string) => void;
 }) {
   const t = translate(language);
@@ -102,37 +102,12 @@ export function PanelHeader({
             <Icon name="tools" />
           </button>
         )}
-        {route === "list" && (
-          <button
-            className="icon-button"
-            onClick={onOpenCalendar}
-            aria-label={t("openCalendar")}
-            title={`${t("openCalendar")} (${chord("⇧K")})`}
-          >
-            <Icon name="calendar" />
-          </button>
-        )}
+        {notice}
         <button
-          className={`icon-button ${pinned ? "is-pinned" : ""}`}
-          onClick={onTogglePin}
-          aria-label={t("pinPanel")}
-          aria-pressed={pinned}
-          title={
-            platform === "windows" ? pinned
-              ? t("unpinPanelWindows")
-              : t("pinPanelWindows")
-            : pinned
-              ? t("unpinPanel")
-              : t("pinPanelHint")
-          }
-        >
-          <Icon name="pin" />
-        </button>
-        <button
-          className="icon-button"
+          className={`icon-button more-button ${pinned ? "is-pinned" : ""}`}
           onClick={onToggleMenu}
           aria-expanded={menuOpen}
-          aria-label={t("moreActions")}
+          aria-label={pinned ? `${t("moreActions")} · ${t("pinPanel")}` : t("moreActions")}
           title={t("moreActions")}
         >
           <Icon name="more" />
@@ -156,42 +131,26 @@ export function PanelHeader({
               onCompleted={() => onNavigate("completed")} context={board?.context} count={count} completed={completed} />
           ) : (
             <>
-              <nav className="tabs" aria-label={t("taskViews")}>
-                <div className="tab-dots">
-                  {(["today", "upcoming", "all"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      onClick={() => onView(tab)}
-                      aria-label={t(tab)}
-                      aria-current={view === tab ? "page" : undefined}
-                    >
-                      <span className="dot-ring" />
-                      {view === tab && (
-                        <motion.span
-                          className="dot-active"
-                          layoutId={reduced ? undefined : "selected-view"}
-                          transition={motionTokens.snap}
-                        />
-                      )}
-                      <span className="dot-center" />
-                    </button>
-                  ))}
-                </div>
-                <div className="tab-labels">
-                  {(["today", "upcoming", "all"] as const).map((tab, i) => (
-                    <span key={tab}>
-                      {i > 0 && <span className="tab-separator">·</span>}
-                      <button
-                        onClick={() => onView(tab)}
-                        className={view === tab ? "selected" : ""}
-                        aria-hidden="true"
-                        tabIndex={-1}
-                      >
-                        {t(tab)}
-                      </button>
-                    </span>
-                  ))}
-                </div>
+              {/* The labels are the switch; the lit orange dot under the current one slides to the new
+                  view (a row of separate dots used to sit beside the labels and read as radio buttons). */}
+              <nav className="tabs view-switch" aria-label={t("taskViews")}>
+                {(["today", "upcoming", "all"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => onView(tab)}
+                    aria-current={view === tab ? "page" : undefined}
+                    className={view === tab ? "selected" : ""}
+                  >
+                    {t(tab)}
+                    {view === tab && (
+                      <motion.span
+                        className="view-dot"
+                        layoutId={reduced ? undefined : "selected-view"}
+                        transition={motionTokens.snap}
+                      />
+                    )}
+                  </button>
+                ))}
               </nav>
               <div className="instrument">
                 <Numeral value={count} />
@@ -248,9 +207,12 @@ export function PanelHeader({
 }
 
 /** The "more" menu under the header. Every choice closes it; hovering away closes it too. */
-export function PanelHeaderMenu({ language, online, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
+export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenCalendar, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
   language: string;
   online: boolean;
+  pinned: boolean;
+  onTogglePin: () => void;
+  onOpenCalendar: () => void;
   onClose: () => void;
   onNewTask: () => void;
   onNewPeriodic: () => void;
@@ -294,6 +256,31 @@ export function PanelHeaderMenu({ language, online, onClose, onNewTask, onNewPer
       >
         <Icon name="repeat" />
         {t("periodicRemindersMenu")}
+      </button>
+      <button
+        onClick={() => {
+          onOpenCalendar();
+          onClose();
+        }}
+      >
+        <Icon name="calendar" />
+        {t("openCalendar")}
+        <kbd className="header-menu-shortcut">{chord("⇧K")}</kbd>
+      </button>
+      <button
+        role="menuitemcheckbox"
+        aria-checked={pinned}
+        title={platform === "windows"
+          ? pinned ? t("unpinPanelWindows") : t("pinPanelWindows")
+          : pinned ? t("unpinPanel") : t("pinPanelHint")}
+        onClick={() => {
+          onTogglePin();
+          onClose();
+        }}
+      >
+        <Icon name="pin" />
+        {t("pinPanel")}
+        {pinned && <span className="header-menu-check"><Icon name="check" size={12} /></span>}
       </button>
       <button
         onClick={() => {

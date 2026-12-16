@@ -144,6 +144,11 @@ pub(crate) fn announce_panel(app: &tauri::AppHandle, visible: bool) {
 pub(crate) fn panel_visible(app: tauri::AppHandle) -> bool {
     panel_showing(&app)
 }
+/// "mica" when the panel window has the system backdrop behind a transparent page, else "none".
+#[tauri::command]
+pub(crate) fn panel_backdrop() -> &'static str {
+    if crate::platform::PANEL_MICA.load(std::sync::atomic::Ordering::Relaxed) { "mica" } else { "none" }
+}
 /// Set the panel's opacity, on the main thread, for generation `generation` only.
 pub(crate) fn panel_alpha(window: &WebviewWindow, fade: &PanelFade, generation: u64, alpha: f64) {
     if !cfg!(target_os = "macos") {

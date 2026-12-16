@@ -139,6 +139,22 @@ export function instantLabel(instant: string, timezone: string, language: string
   }).format(new Date(`${day}T12:00:00Z`));
   return `${label} ${time}`;
 }
+/**
+ * A task's zone the way people say it ("北美太平洋时间 · GMT-8", "Pacific Time · GMT-8"), or null when
+ * it is the zone this computer is already in. Falls back to the IANA id if the platform cannot name it.
+ */
+export function zoneLabel(timezone: string, language: string, at: Date = new Date(), local?: string): string | null {
+  const here = local ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (timezone === here) return null;
+  try {
+    const part = (style: "longGeneric" | "shortOffset") => new Intl.DateTimeFormat(language, { timeZone: timezone, timeZoneName: style })
+      .formatToParts(at).find((item) => item.type === "timeZoneName")?.value;
+    const name = part("longGeneric"), offset = part("shortOffset");
+    return name && offset ? `${name} · ${offset}` : timezone;
+  } catch {
+    return timezone;
+  }
+}
 /** "每日" / "每周 一、三" — weekly rules name their weekdays. */
 export function ruleLabel(rule: Series["rule"], language: string): string {
   const en = language === "en";

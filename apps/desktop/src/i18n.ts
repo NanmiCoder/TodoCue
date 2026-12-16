@@ -3,7 +3,7 @@
  * User task content (titles, notes, projects) is never put through here.
  */
 export const strings = {
-  today: ["今日", "Today"],
+  today: ["今天", "Today"],
   upcoming: ["即将到来", "Upcoming"],
   all: ["全部", "All"],
   next: ["下一步", "Next up"],
@@ -21,7 +21,7 @@ export const strings = {
   empty: ["今天的安排，都在这里。", "A little cue. A clearer day."],
   noTasks: ["暂无任务", "No tasks here"],
   overdue: ["逾期", "Overdue"],
-  must: ["今日截止", "Due today"],
+  must: ["今天截止", "Due today"],
   scheduled: ["已安排", "Scheduled"],
   title: ["标题", "Title"],
   notes: ["备注", "Notes"],
@@ -67,7 +67,7 @@ export const strings = {
   // Panel: quick add
   addATask: ["新增待办", "Add a task"],
   quickPlaceholderWindows: ["添加待办，如「明天 9 点开会」", "Add a task, try “Call at 3pm”"],
-  quickPlaceholderToday: ["添加到今天…", "Add to today…"],
+  quickPlaceholderToday: ["添加到今天，回车创建", "Add to today, Enter to create"],
   quickAdd: ["快速添加待办", "Quick add"],
   // Panel: window edges
   resizeWidth: ["面板宽度", "Resize panel width"],
@@ -110,7 +110,7 @@ export const strings = {
   searchHint: ["清除搜索后可拖动调整顺序", "Clear the search to reorder by dragging"],
   connectFirst: ["连接后，任务会显示在这里", "Tasks show up here once connected"],
   manualOrder: ["手动排序 · 恢复自动排序", "Manual order · restore automatic"],
-  completedToday: ["今日已完成", "Completed today"],
+  completedToday: ["今天已完成", "Completed today"],
   remindersCenter: ["提醒中心", "Reminders"],
 
   // Notch
@@ -185,17 +185,17 @@ export const templates = {
   ),
   restoreOrderIn: pair((group: string) => `${group}恢复自动排序`, (group) => `Restore automatic order in ${group}`),
   toggleCompletedToday: pair(
-    (expanded: boolean) => `${expanded ? "收起" : "展开"}今日已完成`,
+    (expanded: boolean) => `${expanded ? "收起" : "展开"}今天已完成`,
     (expanded) => `${expanded ? "Collapse" : "Expand"} completed today`,
   ),
   cueReminder: pair((title: string) => `TodoCue 提醒：${title}`, (title) => `TodoCue reminder: ${title}`),
   bandWaiting: pair(
-    (count: number, remaining: number) => `${count} 项提醒等你处理，今日剩余 ${remaining} 项，悬停或点击展开`,
+    (count: number, remaining: number) => `${count} 项提醒等你处理，今天剩余 ${remaining} 项，悬停或点击展开`,
     (count, remaining) => `${count} reminders waiting, ${remaining} left today. Hover or click to open.`,
   ),
-  bandRemaining: pair((remaining: number) => `今日剩余 ${remaining} 项，打开快览`, (remaining) => `${remaining} left today. Open quick look.`),
+  bandRemaining: pair((remaining: number) => `今天剩余 ${remaining} 项，打开快览`, (remaining) => `${remaining} left today. Open quick look.`),
   leftCount: pair((count: number) => `还剩 ${count} 件`, (count) => `${count} left`),
-  seeAllTasks: pair((more: number) => `还有 ${more} 项，查看全部`, () => "See all tasks"),
+  moreTasks: pair((more: number) => `还有 ${more} 项未显示`, (more) => `${more} more not shown`),
   stackWaiting: pair((count: number) => `${count} 件在等你`, (count) => `${count} waiting for you`),
   deferredNew: pair((count: number) => `+${count} 条新提醒`, (count) => `+${count} new`),
   moreRemindersLabel: pair(

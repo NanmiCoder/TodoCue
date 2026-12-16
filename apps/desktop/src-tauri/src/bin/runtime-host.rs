@@ -111,7 +111,14 @@ fn main() {
             .build()?
             .block_on(runtime_supervisor::run(command, job.0, port))
     })();
-    if result.is_err() {
+    if let Err(error) = result {
+        // The desktop app shows this instead of a bare "cannot connect" (see runtime::startup_error).
+        let logs = std::path::Path::new(&home).join("logs");
+        let _ = fs::create_dir_all(&logs);
+        let _ = fs::write(
+            logs.join("startup-error.json"),
+            serde_json::json!({ "code": "HOST", "message": error.to_string() }).to_string(),
+        );
         std::process::exit(1);
     }
 }

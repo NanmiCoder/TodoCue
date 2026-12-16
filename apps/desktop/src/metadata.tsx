@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { Task } from "@todocue/shared";
 import { dayLabel, dateOf, instantLabel, taskOverdue } from "./dates.js";
 import { Icon } from "./icons.js";
@@ -21,6 +22,12 @@ export function priorityLabel(priority: Task["priority"], language: string) {
   if (priority === "none") return undefined;
   return translate(language)(({ low: "priorityLow", medium: "priorityMedium", high: "priorityHigh" } as const)[priority]);
 }
+/** A stable hue per project name, so a project's dot has the same colour wherever it appears. */
+export function projectHue(project: string) {
+  let hash = 0;
+  for (const char of project) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+  return hash % 360;
+}
 export function TaskMetadata({
   task,
   language,
@@ -28,6 +35,7 @@ export function TaskMetadata({
   showProject = true,
   omitTodayTime = false,
   compactToday = false,
+  markPriority = true,
 }: {
   task: Task;
   language: string;
@@ -35,6 +43,9 @@ export function TaskMetadata({
   showProject?: boolean;
   omitTodayTime?: boolean;
   compactToday?: boolean;
+  /** Every priority gets a flag at the start of the line, its fill and colour saying how urgent:
+   *  low outlined, important solid ink, urgent solid red. The tick circle is the same on every row. */
+  markPriority?: boolean;
 }) {
   const zh = language !== "en";
   const scheduled = task.scheduledAt
@@ -50,27 +61,24 @@ export function TaskMetadata({
   const omit = task.scheduledAt
     ? omitTodayTime && dateOf(task.scheduledAt, task.timezone) === today
     : compactToday && !!today && task.scheduledDate === today;
+  const overdue = taskOverdue(task, today ?? dateOf(new Date().toISOString(), task.timezone));
+  // In today's list a date-only deadline of today is already the "Due today" heading.
+  const omitDue = compactToday && !!today && task.dueDate === today && !overdue;
   return (
     <span className="task-meta">
-      {!compactToday && task.priority === "high" && (
-        <Icon name="flag" size={10} style={{ color: "var(--orange)" }} />
+      {markPriority && task.priority !== "none" && (
+        <span className="priority-flag" data-level={task.priority}><Icon name="flag" size={11} /></span>
       )}
       {scheduled && !omit && <span>{scheduled}</span>}
-      {due && (
-        <span
-          className={
-            taskOverdue(task, today ?? dateOf(new Date().toISOString(), task.timezone))
-              ? "overdue"
-              : ""
-          }
-        >
+      {due && !omitDue && (
+        <span className={overdue ? "overdue" : ""}>
           {compactToday && <Icon name="clock" size={12} />}
           {zh ? "截止 " : "Due "}
           {due}
         </span>
       )}
       {showProject && task.project && (
-        <span className="project-badge">{task.project}</span>
+        <span className="project-badge" style={{ "--project-hue": projectHue(task.project) } as CSSProperties}>{task.project}</span>
       )}
       {task.estimateMinutes ? (
         <span>{estimateLabel(task.estimateMinutes, language)}</span>

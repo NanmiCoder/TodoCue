@@ -18,6 +18,34 @@ use crate::board_cache::BoardCache;
 
 /// How long one board response may serve other surfaces when nothing changed (see `board_cache`).
 const BOARD_REUSE: Duration = Duration::from_secs(1);
+/// While the runtime stays unreachable, set it up again after this long, then twice as long each
+/// time, up to `RETRY_MAX`: a crashed or never-started service used to need the Retry button.
+const RETRY_FIRST: Duration = Duration::from_secs(20);
+const RETRY_MAX: Duration = Duration::from_secs(300);
+/// A recorded start failure older than this no longer explains the current state.
+const STARTUP_ERROR_FRESH: Duration = Duration::from_secs(15 * 60);
+
+/// The runtime's last start failure (`logs/startup-error.json`, written by the runtime and the
+/// Windows host), as "Runtime failed to start [CODE]: message", if it is recent.
+pub fn startup_error(home: &std::path::Path, now: std::time::SystemTime) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Recorded {
+        code: Option<String>,
+        message: String,
+    }
+    let path = home.join("logs").join("startup-error.json");
+    // Each failed start rewrites the file, so its age is the age of the latest failure.
+    let written = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
+    if now.duration_since(written).unwrap_or_default() > STARTUP_ERROR_FRESH {
+        return None;
+    }
+    let recorded: Recorded = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    let message: String = recorded.message.chars().take(300).collect();
+    Some(match recorded.code {
+        Some(code) => format!("Runtime failed to start [{code}]: {message}"),
+        None => format!("Runtime failed to start: {message}"),
+    })
+}
 
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +93,8 @@ pub struct Runtime {
     bootstrap_error: RwLock<Option<String>>,
     bootstrap: Mutex<()>,
     board: BoardCache,
+    /// Where the packaged runtime is, once `ensure_started` has run, for automatic retries.
+    resources: Mutex<Option<PathBuf>>,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +178,9 @@ impl Runtime {
         Self {
             home,
             client: reqwest::Client::builder()
+                // Only ever 127.0.0.1: an HTTP_PROXY / ALL_PROXY in the environment (common with
+                // proxy tools) must not route these requests away, or the app never connects.
+                .no_proxy()
                 .connect_timeout(Duration::from_secs(2))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
@@ -157,12 +190,36 @@ impl Runtime {
             bootstrap_error: RwLock::new(None),
             bootstrap: Mutex::new(()),
             board: BoardCache::new(BOARD_REUSE),
+            resources: Mutex::new(None),
         }
+    }
+    /// Why the runtime is unreachable, best first: setup failed, the runtime failed to start, or
+    /// the plain fallback.
+    async fn offline_reason(&self, fallback: String) -> String {
+        if let Some(message) = self.bootstrap_error.read().await.clone() {
+            return message;
+        }
+        startup_error(&self.home, std::time::SystemTime::now()).unwrap_or(fallback)
+    }
+    /// Set the runtime up again when it has stayed unreachable long enough (see `RETRY_FIRST`).
+    async fn retry_if_due(&self, app: &AppHandle, offline_since: &mut Option<tokio::time::Instant>, wait: &mut Duration) {
+        let now = tokio::time::Instant::now();
+        let since = *offline_since.get_or_insert(now);
+        if now.duration_since(since) < *wait {
+            return;
+        }
+        let Some(resources) = self.resources.lock().await.clone() else {
+            return;
+        };
+        let _ = self.ensure_started(app, resources).await;
+        *offline_since = Some(tokio::time::Instant::now());
+        *wait = (*wait * 2).min(RETRY_MAX);
     }
     /// Startup and an explicit retry use the same serialized, idempotent installer.
     /// Run outside the UI thread; Windows task registration can take several seconds.
     pub async fn ensure_started(&self, app: &AppHandle, resources: PathBuf) -> Result<(), String> {
         let _guard = self.bootstrap.lock().await;
+        *self.resources.lock().await = Some(resources.clone());
         // A development host can use desktop:dev's external runtime.
         if cfg!(debug_assertions) && !resources.join("runtime").exists() {
             return Ok(());
@@ -292,20 +349,22 @@ impl Runtime {
     async fn stream(&self, app: AppHandle) {
         let mut identity: Option<Connection> = None;
         let mut last_seq = 0_i64;
+        let mut offline_since = None;
+        let mut retry_wait = RETRY_FIRST;
         loop {
             let connection = match self.connection().await {
                 Ok(value) => value,
                 Err(message) => {
+                    let message = self.offline_reason(message).await;
                     self.publish(
                         &app,
                         Status {
-                            message: Some(
-                                self.bootstrap_error.read().await.clone().unwrap_or(message),
-                            ),
+                            message: Some(message),
                             ..Status::default()
                         },
                     )
                     .await;
+                    self.retry_if_due(&app, &mut offline_since, &mut retry_wait).await;
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
@@ -343,6 +402,8 @@ impl Runtime {
                         continue;
                     }
                     *self.bootstrap_error.write().await = None;
+                    offline_since = None;
+                    retry_wait = RETRY_FIRST;
                     self.publish(
                         &app,
                         Status {
@@ -395,21 +456,17 @@ impl Runtime {
             {
                 continue;
             }
+            let message = self.offline_reason("Runtime disconnected".into()).await;
             self.publish(
                 &app,
                 Status {
                     online: false,
-                    message: Some(
-                        self.bootstrap_error
-                            .read()
-                            .await
-                            .clone()
-                            .unwrap_or_else(|| "Runtime disconnected".into()),
-                    ),
+                    message: Some(message),
                     generation: Some(generation),
                 },
             )
             .await;
+            self.retry_if_due(&app, &mut offline_since, &mut retry_wait).await;
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
@@ -590,6 +647,25 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn a_recent_start_failure_explains_the_offline_state_and_an_old_one_does_not() {
+        let home = std::env::temp_dir().join(format!("todocue-startup-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        assert_eq!(startup_error(&home, std::time::SystemTime::now()), None);
+        std::fs::write(
+            home.join("logs/startup-error.json"),
+            r#"{"at":"2026-12-15T10:00:00.000Z","code":"SQLITE_BUSY","message":"database is locked"}"#,
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now();
+        assert_eq!(
+            startup_error(&home, now).as_deref(),
+            Some("Runtime failed to start [SQLITE_BUSY]: database is locked")
+        );
+        assert_eq!(startup_error(&home, now + Duration::from_secs(16 * 60)), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn rejects_remote_and_credentialed_urls() {
         for base_url in [

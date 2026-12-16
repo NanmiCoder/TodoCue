@@ -140,6 +140,7 @@ pub(crate) fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> boo
         super::routing::route_ready,
         super::routing::panel_new_task,
         super::panel::panel_visible,
+        super::panel::panel_backdrop,
         super::tray::tray_update,
         super::commands::app_quit,
         super::commands::export_json,

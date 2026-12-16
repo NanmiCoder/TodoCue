@@ -339,10 +339,22 @@ export function openDatabase(opts: OpenOptions): OpenedDatabase {
   const isMemory = opts.path === ":memory:";
   if (!isMemory) fs.mkdirSync(path.dirname(opts.path), { recursive: true });
   const db = new Database(opts.path);
+  try {
+    return migrate(db, opts, isMemory);
+  } catch (error) {
+    // An open handle keeps the file locked on Windows: nothing could repair or replace it.
+    db.close();
+    throw error;
+  }
+}
+
+function migrate(db: SqliteDatabase, opts: OpenOptions, isMemory: boolean): OpenedDatabase {
+  // Wait for a lock before anything else, so every statement below (the journal switch included)
+  // waits out a CLI call or a backup that briefly holds the file.
+  db.pragma("busy_timeout = 5000");
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
   db.pragma("foreign_keys = ON");
-  db.pragma("busy_timeout = 5000");
 
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,

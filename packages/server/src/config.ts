@@ -9,6 +9,8 @@ export interface RuntimePaths {
   backups: string;
   logs: string;
   logFile: string;
+  /** Why the last start failed (`{at, code, message}`), for the desktop app's offline banner. */
+  startupError: string;
   bin: string;
   token: string;
   connection: string;
@@ -29,6 +31,7 @@ export function runtimePaths(home = resolveHome()): RuntimePaths {
     backups: path.join(home, "backups"),
     logs: path.join(home, "logs"),
     logFile: path.join(home, "logs", "runtime.log"),
+    startupError: path.join(home, "logs", "startup-error.json"),
     bin: path.join(home, "bin"),
     token: path.join(home, "token"),
     connection: path.join(home, "connection.json"),

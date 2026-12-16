@@ -2,10 +2,10 @@ body[data-platform="windows"][data-surface="panel"] {
   & :is(.tool-page, .smart-capture, .inbox-page, .focus-pane, .workflow, .protection, .periodic-page,
     .composer-page, .detail-page, .calendar-page, .completed-search, .completed-list, .settings-theme,
     .confirmation, .file-preview, .composer-popover, .snooze-dialog, .reschedule-dialog) {
-    font-family: Inter, "Microsoft YaHei UI", sans-serif;
+    font-family: var(--win-font);
     font-variant-numeric: tabular-nums;
     color: var(--dg-text);
-    accent-color: var(--dg-blue);
+    accent-color: var(--dg-brand);
   }
 
   & :is(.smart-capture, .focus-pane, .periodic-page, .composer-page, .detail-page, .calendar-grid, .completed-search).tile,
@@ -30,7 +30,7 @@ body[data-platform="windows"][data-surface="panel"] {
   }
 
   & :is(.planner, .checklists, .outlook-calendar, .reminder-policy, .updates, .workflow, .protection, .periodic-page, .composer-page, .detail-page) h3 {
-    font-size: 14px;
+    font-size: var(--fs-base);
     line-height: 1.45;
     font-weight: 600;
     color: var(--dg-text);
@@ -42,7 +42,7 @@ body[data-platform="windows"][data-surface="panel"] {
   }
 
   & :is(.tool-page, .focus-pane, .smart-capture, .inbox-page, .workflow, .protection, .composer-page, .composer-popover, .snooze-dialog, .reschedule-dialog, .settings-theme)
-    :is(input[type="date"], input[type="time"], input[type="datetime-local"], input[type="number"], time, output, code, pre),
+    :is(input[type="date"], input[type="time"], input[type="datetime-local"], input[type="number"], time, output),
   & :is(.planner-capacity strong, .planner-days button, .focus-presets button, .focus-stats strong, .focus-dial, .inbox-filters button span,
     .updates-overview h2, .calendar-date, .detail-field:not([data-field="folder"]) > span:last-child,
     .snooze-preview, .reschedule-preview dd, .settings-preview-clock, .settings-diagnostics dd) {
@@ -52,7 +52,7 @@ body[data-platform="windows"][data-surface="panel"] {
 
   & :is(.planner, .checklists, .outlook-calendar, .reminder-policy, .workflow, .inbox-page, .smart-capture, .focus-pane, .composer-page, .snooze-dialog, .reschedule-dialog)
     :is(input[type="checkbox"], input[type="radio"], progress) {
-    accent-color: var(--dg-blue);
+    accent-color: var(--dg-brand);
   }
 
   & :is(.planner, .checklists) progress {
@@ -65,7 +65,7 @@ body[data-platform="windows"][data-surface="panel"] {
   }
   & :is(.planner, .checklists) progress::-webkit-progress-bar { background: var(--dg-soft); }
   & :is(.planner, .checklists) progress::-webkit-progress-value {
-    background: linear-gradient(90deg, var(--dg-ice), var(--dg-blue));
+    background: var(--dg-brand);
     border-radius: inherit;
   }
 
@@ -98,25 +98,25 @@ body[data-platform="windows"][data-surface="panel"] {
   & .workflow .wf-feedback {
     color: var(--dg-paper);
     background: var(--dg-text);
-    border-radius: 6px;
+    border-radius: var(--r-xs);
   }
   & .updates-overview {
     padding: 8px 0 16px;
     border-bottom: 1px solid var(--dg-line);
   }
   & .updates-overview h2 {
-    font-size: 22px;
+    font-size: var(--fs-2xl);
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
   & :is(.planner-overload, .reminder-policy .rp-status[data-quiet="true"], .reminder-policy [role="alert"],
     .outlook-warning, .smart-capture [role="alert"], .smart-capture .capture-summary svg, .inbox-list .inbox-failure,
     .inbox-list .inbox-timing:is([data-kind="missed"], [data-kind="failed"])) {
-    color: var(--dg-blue);
+    color: var(--dg-danger);
     font-weight: 600;
   }
   & :is(.inbox-result, .inbox-page [role="alert"], .workflow .wf-next, .checklists [role="alert"], .focus-pane [role="alert"]) {
-    border-left: 2px solid var(--dg-blue);
+    border-left: 2px solid var(--dg-accent);
     padding-left: 10px;
     overflow-wrap: anywhere;
   }
@@ -136,7 +136,7 @@ body[data-platform="windows"][data-surface="panel"] {
   }
   & .inbox-list li button { padding-block: 11px; gap: 4px; }
   & .inbox-list li:hover { background: var(--dg-soft); }
-  & .inbox-list li.inbox-chosen { background: color-mix(in srgb, var(--dg-blue) 9%, transparent); }
+  & .inbox-list li.inbox-chosen { background: color-mix(in srgb, var(--dg-accent) 9%, transparent); }
   & .inbox-list .inbox-timing { color: var(--dg-text); }
   & .inbox-filters button span { color: inherit; }
   & .smart-capture .capture-list { gap: 12px; }
@@ -161,7 +161,7 @@ body[data-platform="windows"][data-surface="panel"] {
     border-bottom: 1px solid var(--dg-line);
   }
   & .focus-state .dot { background: var(--dg-muted); box-shadow: none; }
-  & .focus-state .dot.active { background: var(--dg-blue); }
+  & .focus-state .dot.active { background: var(--dg-brand); }
   & .focus-pane .focus-dial {
     font-size: clamp(26px, 16cqi, 50px);
     font-weight: 500;
@@ -171,24 +171,24 @@ body[data-platform="windows"][data-surface="panel"] {
   }
   & .focus-dial.focus-hours { font-size: clamp(20px, 13cqi, 40px); }
   & .focus-dial > svg { stroke: var(--dg-line); flex-shrink: 0; }
-  & .focus-dial circle + circle { stroke: var(--dg-blue); }
-  & .focus-title { color: var(--dg-text); font-size: 14px; }
-  & .focus-stats strong { color: var(--dg-text); font-size: 18px; }
-  & .focus-presets, & .outlook-switch { background: var(--dg-soft); border-radius: 8px; }
-  & .focus-setup input[aria-invalid="true"] { box-shadow: 0 0 0 1px var(--dg-blue); }
+  & .focus-dial circle + circle { stroke: var(--dg-brand); }
+  & .focus-title { color: var(--dg-text); font-size: var(--fs-base); }
+  & .focus-stats strong { color: var(--dg-text); font-size: var(--fs-xl); }
+  & .focus-presets, & .outlook-switch { background: var(--dg-soft); border-radius: var(--r-sm); }
+  & .focus-setup input[aria-invalid="true"] { box-shadow: 0 0 0 1px var(--dg-accent); }
 
   & :is(.planner-action, .planner-days button, .workflow button, .protection button, .updates button, .outlook-file button,
     .inbox-line button, .reminder-policy .rp-row button, .schedule-presets button, .estimate-presets button) {
     min-height: 32px;
     color: var(--dg-text);
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     border-color: var(--dg-line);
     background: var(--dg-soft);
   }
   & :is(.planner-action, .planner-title, .planner-days button, .workflow button, .protection button, .updates button,
     .outlook-calendar button, .inbox-line button, .reminder-policy button, .project-choices button, .schedule-presets button,
     .estimate-presets button, .focus-presets button):enabled:hover {
-    background: color-mix(in srgb, var(--dg-blue) 9%, var(--dg-paper));
+    background: color-mix(in srgb, var(--dg-accent) 9%, var(--dg-paper));
     box-shadow: none;
   }
   & :is(.checklists .checklist-actions .pill[aria-pressed="true"], .planner-days button[aria-pressed="true"],
@@ -212,7 +212,7 @@ body[data-platform="windows"][data-surface="panel"] {
     .inbox-line button.inbox-main, .detail-actions .detail-primary, .confirmation .pill.danger, .settings-theme .settings-button.is-primary,
     .planner-days button[aria-pressed="true"], .focus-presets button[aria-pressed="true"], .inbox-filters button[aria-pressed="true"],
     .outlook-switch button[aria-pressed="true"], :is(.snooze-dialog, .reschedule-dialog) button[type="submit"]):enabled:hover {
-    background: color-mix(in srgb, var(--dg-blue) 30%, var(--dg-text));
+    background: color-mix(in srgb, var(--dg-text) 80%, var(--dg-paper));
     border-color: transparent;
     color: var(--dg-paper);
     box-shadow: none;
@@ -220,35 +220,37 @@ body[data-platform="windows"][data-surface="panel"] {
 
   & :is(.calendar-page .calendar-grid, .completed-search, .calendar-agenda, .completed-list) { padding-inline: 6px; }
   & :is(.calendar-page .calendar-agenda, .completed-list.graphite) { border-top: 1px solid var(--dg-line); }
-  & .calendar-nav .segment, & .completed-search .search-field { border-radius: 7px; background: var(--dg-soft); }
-  & .calendar-nav .segment-thumb { border-radius: 5px; background: var(--dg-text); }
+  & .calendar-nav .segment, & .completed-search .search-field { border-radius: var(--r-xs); background: var(--dg-soft); }
+  & .calendar-nav .segment-thumb { border-radius: var(--r-xs); background: var(--dg-text); }
   & .calendar-nav .segment button.selected { color: var(--dg-paper); background: transparent; }
   & :is(.calendar-nav .month-label, .date-picker .month-days, .date-picker-nav strong, .calendar-history-toggle) {
     font-family: var(--dg-mono);
     font-variant-numeric: tabular-nums;
   }
-  & :is(.calendar-page, .completed-list) :is(.overdue, .day-agenda h3.is-today, .day-agenda.selected h3 > button),
-  & :is(.calendar-grid, .date-picker) .month-days button.is-today:not(.selected) > span,
-  & .calendar-grid .month-days .has-overdue .calendar-date > span { color: var(--dg-blue); font-weight: 600; }
+  & :is(.calendar-page, .completed-list) :is(.day-agenda h3.is-today, .day-agenda.selected h3 > button),
+  & :is(.calendar-grid, .date-picker) .month-days button.is-today:not(.selected) > span { color: var(--dg-accent); font-weight: 600; }
+  & :is(.calendar-page, .completed-list) .overdue,
+  & .calendar-grid .month-days .has-overdue .calendar-date > span { color: var(--dg-danger); font-weight: 600; }
   & .calendar-grid .month-days button.selected > .calendar-date { color: var(--dg-paper); background: transparent; }
   & .calendar-grid .has-overdue.selected .calendar-date > span { color: var(--dg-paper); }
   & .calendar-grid .calendar-selection,
   & .date-picker .month-days button.selected > span { color: var(--dg-paper); background: var(--dg-text); }
-  & .calendar-grid :is(.calendar-today-dot, .day-dots i.deadline) { background: var(--dg-blue); }
+  & .calendar-grid .calendar-today-dot { background: var(--dg-brand); }
+  & .calendar-grid .day-dots i.deadline { background: var(--dg-danger); }
   & .calendar-page :is(.day-agenda, .month-days button).drop-target {
-    background: color-mix(in srgb, var(--dg-blue) 8%, transparent);
-    outline-color: var(--dg-blue);
+    background: color-mix(in srgb, var(--dg-accent) 8%, transparent);
+    outline-color: var(--dg-accent);
   }
   & .calendar-page .calendar-history { border-color: var(--dg-line); }
   & :is(.calendar-agenda, .completed-list) .task-row-actions .icon-button { color: var(--dg-muted); }
   & :is(.calendar-agenda, .completed-list) .task-row-actions .icon-button:hover,
   & :is(.calendar-agenda, .completed-list) .check:hover::after,
-  & .completed-search .search-clear:hover { color: var(--dg-blue); background: var(--dg-soft); }
+  & .completed-search .search-clear:hover { color: var(--dg-accent); background: var(--dg-soft); }
 
   & .periodic-page .periodic-row { padding-block: 14px; }
   & .periodic-page .periodic-row.selected {
     outline: none;
-    border-top-color: var(--dg-blue);
+    border-top-color: var(--dg-accent);
   }
   & .periodic-row .periodic-title {
     min-width: 0;
@@ -260,7 +262,7 @@ body[data-platform="windows"][data-surface="panel"] {
   & .periodic-row .accent,
   & :is(.periodic-page, .completed-list) .completed-failed,
   & :is(.periodic-page, .composer-page, .composer-popover, .detail-page, .file-preview) :is(.error, .field-error, .periodic-preview, .popover-done) {
-    color: var(--dg-blue);
+    color: var(--dg-accent);
   }
   & :is(.detail-page, .periodic-page) .action-menu > div,
   & :is(.confirmation, .file-preview, .composer-popover).frost,
@@ -268,7 +270,7 @@ body[data-platform="windows"][data-surface="panel"] {
     color: var(--dg-text);
     background: var(--dg-paper);
     border: 1px solid var(--dg-line);
-    border-radius: 10px;
+    border-radius: var(--r-sm);
     box-shadow: 0 8px 24px #05060817;
     backdrop-filter: none;
   }
@@ -281,11 +283,11 @@ body[data-platform="windows"][data-surface="panel"] {
     background: var(--dg-soft);
   }
   & .composer-page .composer-canvas { border: 0; padding-top: 6px; }
-  & .composer-page .composer-canvas.dragged { outline-color: var(--dg-blue); }
+  & .composer-page .composer-canvas.dragged { outline-color: var(--dg-accent); }
   & .composer-page .title-input,
   & .detail-title h1 {
     color: var(--dg-text);
-    font: 600 20px/1.4 Inter, "Microsoft YaHei UI", sans-serif;
+    font: 600 var(--fs-2xl)/1.4 var(--win-display);
     overflow-wrap: anywhere;
   }
   & .composer-page .composer-divider { background: var(--dg-line); }
@@ -295,26 +297,26 @@ body[data-platform="windows"][data-surface="panel"] {
   }
   & .composer-page .save-hint { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   & .composer-page .attribute-chips > :is(button, .attribute-chip) {
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     border-color: var(--dg-line);
     background: var(--dg-paper);
     color: var(--dg-text);
   }
   & .composer-page .attribute-chips > :is(.active, button:enabled:hover),
   & .composer-page .mode-card.selected {
-    background: color-mix(in srgb, var(--dg-blue) 7%, var(--dg-paper));
-    border-color: color-mix(in srgb, var(--dg-blue) 38%, var(--dg-line));
+    background: color-mix(in srgb, var(--dg-accent) 7%, var(--dg-paper));
+    border-color: color-mix(in srgb, var(--dg-accent) 38%, var(--dg-line));
     color: var(--dg-text);
   }
   & .composer-page .attribute-chips > button.active svg,
   & .composer-page .attribute-chip.active > button:first-child > svg,
-  & .composer-page .mode-card.selected strong { color: var(--dg-blue); }
+  & .composer-page .mode-card.selected strong { color: var(--dg-accent); }
   & .composer-page .attribute-clear { width: 16px; height: 16px; background: var(--dg-soft); color: var(--dg-muted); }
   & .composer-page .attribute-clear:hover { background: var(--dg-text); color: var(--dg-paper); }
   & .composer-page .mode-card {
     min-width: 0;
     padding: 10px;
-    border-radius: 8px;
+    border-radius: var(--r-sm);
     background: var(--dg-soft);
     border-color: transparent;
     overflow-wrap: anywhere;
@@ -325,29 +327,29 @@ body[data-platform="windows"][data-surface="panel"] {
     min-width: 0;
     max-width: 36px;
     height: 32px;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     background: var(--dg-soft);
   }
   & :is(.composer-page, .composer-popover) :is(.field-row, .time-field) :is(input:not([type="checkbox"]), select) {
     min-width: 0;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     background: var(--dg-soft);
     color: var(--dg-text);
   }
-  & .composer-popover .segment { background: var(--dg-soft); border-radius: 7px; }
-  & .composer-popover .segment button { flex: 1; padding-inline: 3px; border-radius: 5px; }
+  & .composer-popover .segment { background: var(--dg-soft); border-radius: var(--r-xs); }
+  & .composer-popover .segment button { flex: 1; padding-inline: 3px; border-radius: var(--r-xs); }
   & .composer-page .attachment-drawer,
   & .composer-popover :is(.schedule-presets, .time-field + .time-field),
   & .detail-page .detail-actions { border-color: var(--dg-line); }
   & :is(.detail-page, .composer-page) :is(.attachment-tile > button:first-child, .pending-preview, .attachment-gallery > button) {
     background: var(--dg-soft);
     border-color: var(--dg-line);
-    border-radius: 7px;
+    border-radius: var(--r-xs);
   }
   & .detail-page .attachment-remove:hover { color: var(--dg-text); }
   & :is(.composer-page .conflict-banner, .reschedule-preview .reschedule-warning) {
     border-radius: 0;
-    border-left: 2px solid var(--dg-blue);
+    border-left: 2px solid var(--dg-accent);
     padding: 6px 10px;
     background: transparent;
     color: var(--dg-text);
@@ -355,10 +357,11 @@ body[data-platform="windows"][data-surface="panel"] {
 
   & .detail-page .detail-title { padding-top: 6px; }
   & .detail-page .detail-status { color: var(--dg-muted); }
-  & .detail-page .detail-status:is(.overdue, .accent),
-  & .detail-page .detail-status .priority-high,
-  & .detail-page .detail-field[data-field="bell"] :is(svg, span:last-child),
-  & .detail-page .detail-action-row .detail-snooze { color: var(--dg-blue); }
+  & .detail-page .detail-status.accent,
+  & .detail-page .detail-field[data-field="bell"] :is(svg, span:last-child) { color: var(--dg-accent); }
+  & .detail-page .detail-status.overdue,
+  & .detail-page .detail-status .priority-high { color: var(--dg-danger); }
+  & .detail-page .detail-action-row .detail-snooze { color: var(--dg-text); }
   & .detail-page .detail-status .priority-medium { color: var(--dg-text); }
   & .detail-page .detail-status .priority-low { color: var(--dg-muted); }
   & .detail-page .detail-field { padding: 8px 0; gap: 6px; }
@@ -375,7 +378,7 @@ body[data-platform="windows"][data-surface="panel"] {
   & .detail-page .reminder-status { color: var(--dg-muted); line-height: 1.6; }
 
   & :is(.snooze-dialog, .reschedule-dialog)::backdrop { background: #05060859; }
-  & :is(.snooze-dialog, .reschedule-dialog, .confirmation) :is(h2, h3) { font-size: 17px; line-height: 1.4; }
+  & :is(.snooze-dialog, .reschedule-dialog, .confirmation) :is(h2, h3) { font-size: var(--fs-xl); line-height: 1.4; }
   & :is(.snooze-dialog, .reschedule-dialog) :is(button:not(:where([type="submit"])), select, input:not([type="radio"])) {
     border-color: var(--dg-line);
     background: var(--dg-bg);
@@ -385,12 +388,12 @@ body[data-platform="windows"][data-surface="panel"] {
   & :is(.snooze-dialog, .reschedule-dialog) button:enabled:hover,
   & .reschedule-dialog fieldset label:has(:checked),
   & .snooze-mode label:has(:checked) {
-    color: var(--dg-blue);
-    background: color-mix(in srgb, var(--dg-blue) 7%, var(--dg-paper));
+    color: var(--dg-accent);
+    background: color-mix(in srgb, var(--dg-accent) 7%, var(--dg-paper));
   }
   & .reschedule-dialog fieldset { border: 0; border-radius: 0; padding-inline: 0; }
   & .reschedule-dialog legend { margin: 0; font-weight: 600; }
-  & .snooze-dialog .snooze-preview { color: var(--dg-blue); }
+  & .snooze-dialog .snooze-preview { color: var(--dg-accent); }
   & .reschedule-preview dl { grid-template-columns: minmax(0, auto) minmax(0, 1fr); overflow-wrap: anywhere; }
   & :is(.snooze-actions, .reschedule-actions) { border-top: 1px solid var(--dg-line); padding-top: 12px; }
 
@@ -401,10 +404,10 @@ body[data-platform="windows"][data-surface="panel"] {
     height: 2px;
     left: 18%;
     right: 18%;
-    background: linear-gradient(90deg, var(--dg-ice), var(--dg-blue));
+    background: var(--dg-brand);
   }
   & .settings-tabs + div { padding: 20px 8px; }
-  & .settings-tab-content h2 { font-size: 18px; line-height: 1.4; font-weight: 600; }
+  & .settings-tab-content h2 { font-size: var(--fs-xl); line-height: 1.4; font-weight: 600; }
   & .settings-tab-content :is(.settings-fields, .settings-fields > *, section, ul, li, code) {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -417,13 +420,13 @@ body[data-platform="windows"][data-surface="panel"] {
     border-top: 1px solid var(--dg-line);
     border-radius: 0;
   }
-  & .settings-tab-content :is(code, [role="radiogroup"]) { background: var(--dg-soft); border-radius: 8px; }
+  & .settings-tab-content :is(code, [role="radiogroup"]) { background: var(--dg-soft); border-radius: var(--r-sm); }
   & .settings-theme :is(.settings-select, .settings-button, .settings-select-item, .settings-segment) {
     min-width: 0;
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     box-shadow: none;
   }
   & .settings-theme :is(.settings-select, .settings-button:not(.is-primary, .is-recording)) {
@@ -432,21 +435,21 @@ body[data-platform="windows"][data-surface="panel"] {
   }
   & .settings-theme :is(.settings-select, .settings-button:not(.is-primary, .is-recording)):enabled:hover,
   & .settings-theme .settings-select-item[data-highlighted] { background: var(--dg-soft); }
-  & .settings-theme :is(.settings-button.is-recording, .settings-select-item[data-state="checked"]) { color: var(--dg-blue); }
+  & .settings-theme :is(.settings-button.is-recording, .settings-select-item[data-state="checked"]) { color: var(--dg-accent); }
   & .settings-theme .settings-switch { background: color-mix(in srgb, var(--dg-text) 38%, var(--dg-paper)); }
-  & .settings-theme .settings-switch[data-state="checked"] { background: var(--dg-blue); border-color: transparent; }
+  & .settings-theme .settings-switch[data-state="checked"] { background: var(--dg-brand); border-color: transparent; }
   & .settings-theme :is(.settings-switch-thumb, .settings-slider-thumb) { background: var(--dg-paper); box-shadow: none; }
-  & .settings-theme .settings-slider-thumb { border: 2px solid var(--dg-blue); }
+  & .settings-theme .settings-slider-thumb { border: 2px solid var(--dg-accent); }
   & .settings-theme .settings-segment[data-state="checked"] {
     background: var(--dg-paper);
     box-shadow: inset 0 0 0 1px var(--dg-line);
   }
-  & .settings-theme .settings-feedback { border-color: var(--dg-blue); background: transparent; padding-block: 4px; }
+  & .settings-theme .settings-feedback { border-color: var(--dg-accent); background: transparent; padding-block: 4px; }
   & .settings-theme .settings-diagnostics dl { grid-template-columns: auto minmax(0, 1fr); }
   & .settings-page footer { flex-wrap: wrap; overflow-wrap: anywhere; }
 
-  & .settings-display-preview { background: var(--dg-soft); border-radius: 8px; }
-  & .settings-preview-tray { width: 7px; height: 7px; border-radius: 50%; background: var(--dg-blue); }
+  & .settings-display-preview { background: var(--dg-soft); border-radius: var(--r-sm); }
+  & .settings-preview-tray { width: 7px; height: 7px; border-radius: 50%; background: var(--dg-brand); }
   & .settings-display-preview .settings-preview-notch {
     width: 36px;
     height: 18px;
@@ -476,12 +479,12 @@ body[data-platform="windows"][data-surface="panel"] {
   & .settings-preview-notch > .settings-preview-count {
     width: auto;
     color: #f8f9fb;
-    font: 600 9px/1 "JetBrains Mono", Consolas, monospace;
+    font: 600 var(--fs-xs)/1 "JetBrains Mono", Consolas, monospace;
   }
 
   @media (max-width: 340px) {
     & .settings-page :is(.settings-tabs, footer) { margin-inline: 4px; }
-    & .settings-tabs .settings-tab { font-size: 11px; }
+    & .settings-tabs .settings-tab { font-size: var(--fs-xs); }
     & .settings-tabs + div { padding: 16px 5px; }
     & .settings-theme .settings-segment { padding-inline: 2px; }
     & .settings-theme .settings-button { padding-inline: 8px; }
@@ -503,10 +506,10 @@ body[data-platform="windows"][data-surface="panel"] {
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    & .settings-theme .settings-switch-thumb { transition: transform .28s var(--dg-spring); }
+    & .settings-theme .settings-switch-thumb { transition: transform var(--dg-slow) var(--dg-spring); }
     & :is(.settings-switch, .settings-button, .settings-segment, .mode-card, .focus-presets button,
       .inbox-filters button, .planner-days button, .outlook-switch button, .snooze-quick button) {
-      transition: background-color .22s var(--dg-spring), color .22s var(--dg-spring), transform .24s var(--dg-spring);
+      transition: background-color var(--dg-fast) var(--dg-ease), color var(--dg-fast) var(--dg-ease), transform var(--dg-slow) var(--dg-spring);
     }
     & :is(.settings-button, .settings-segment, .mode-card, .focus-presets button, .inbox-filters button,
       .planner-days button, .outlook-switch button, .snooze-quick button):enabled:active { transform: scale(.98); }

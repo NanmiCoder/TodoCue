@@ -96,7 +96,7 @@ fn input_sample(canvas: &mut Canvas, tick: u64) {
     );
     let x = 22. + text.len() as f32 * 8.5;
     if tick < 3640 || tick >= 4000 {
-        canvas.line([x, y as f32 - 8., x, y as f32 + 8.], 1., 0xc6e9ff, 1.);
+        canvas.line([x, y as f32 - 8., x, y as f32 + 8.], 1., 0xffe2d2, 1.);
     }
 }
 

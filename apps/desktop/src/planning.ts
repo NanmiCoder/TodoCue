@@ -101,8 +101,8 @@ export function dailyReport(plan: ReturnType<typeof makePlan>, language: string)
   }
   return [
     `# ${en ? "Daily report" : "工作日报"} · ${plan.today}`,
-    section(en ? "Completed" : "今日完成", plan.completed, true),
-    section(en ? "Remaining" : "今日剩余", plan.remaining.map(entry => entry.task)),
+    section(en ? "Completed" : "今天完成", plan.completed, true),
+    section(en ? "Remaining" : "今天剩余", plan.remaining.map(entry => entry.task)),
     section(en ? "Suggested deferrals" : "建议延期", plan.suggestions.map(entry => entry.task)),
     section(en ? "Tomorrow’s top three" : "明日三项", plan.topThree.map(entry => entry.task)),
   ].join("\n\n");

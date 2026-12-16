@@ -26,10 +26,10 @@
 }
 .planner h3 {
   flex-wrap: wrap;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .planner h4 {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   margin: 5px 0 0;
 }
 .planner small,
@@ -37,7 +37,7 @@
 .planner h3 label {
   display: block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 400;
 }
 .planner summary {
@@ -63,8 +63,8 @@
   color: var(--text);
   background: var(--planner-soft);
   padding: 5px 8px;
-  border-radius: 7px;
-  font-size: 12px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 .planner-days button {
@@ -92,7 +92,7 @@
   border: 0;
 }
 .planner-capacity strong {
-  font-size: 18px;
+  font-size: var(--fs-xl);
 }
 .planner-overload {
   color: color-mix(in srgb, var(--orange) 70%, var(--text));
@@ -113,5 +113,5 @@
   min-width: 0;
   overflow-wrap: anywhere;
   padding: 6px 3px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }

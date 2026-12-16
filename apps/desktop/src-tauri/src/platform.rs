@@ -909,12 +909,40 @@ fn disable_panel_transitions(hwnd: windows::Win32::Foundation::HWND) -> windows:
         )
     }
 }
+/// Whether the panel got the system Mica backdrop (Windows 11 22H2 and later); the page asks
+/// through `panel_backdrop` and only then lets its shell turn translucent.
+pub static PANEL_MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mica behind the panel, with the system's rounded corners (8px, matching the shell). Fails on
+/// Windows 10 and early Windows 11, which reject `DWMWA_SYSTEMBACKDROP_TYPE`; the panel then keeps
+/// its opaque shell.
+#[cfg(windows)]
+fn panel_mica(hwnd: windows::Win32::Foundation::HWND, dark: bool) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Dwm::{
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::UI::Controls::MARGINS;
+    unsafe {
+        let set = |attribute, value: i32| {
+            DwmSetWindowAttribute(hwnd, attribute, std::ptr::from_ref(&value).cast(), std::mem::size_of::<i32>() as u32)
+        };
+        set(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW.0)?;
+        let _ = set(DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(dark));
+        let _ = set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
+        DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 })
+    }
+}
 #[cfg(windows)]
 pub fn glass(window: &WebviewWindow) -> Result<(), String> {
     window.set_shadow(false).map_err(|error| error.to_string())?;
     if window.label() == "panel" {
         if let Ok(hwnd) = window.hwnd() {
-            let _ = disable_panel_transitions(windows::Win32::Foundation::HWND(hwnd.0));
+            let hwnd = windows::Win32::Foundation::HWND(hwnd.0);
+            let _ = disable_panel_transitions(hwnd);
+            let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+            let mica = panel_mica(hwnd, dark).is_ok();
+            PANEL_MICA.store(mica, std::sync::atomic::Ordering::Relaxed);
         }
     }
     window

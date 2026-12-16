@@ -54,7 +54,7 @@ describe("taskMenuItems mirrors the native TaskContextMenu across its state matr
       expect(ids(items)).toEqual(c.ids);
       expect(entries(items).every((item) => item.disabled === !c.online)).toBe(true);
       expect(entries(items).filter((item) => item.danger).map((item) => item.id)).toEqual(
-        c.status === "todo" ? ["cancel", "delete"] : ["delete"],
+        ["delete"], // dropping a task keeps it; only deleting is destructive
       );
     });
   }
@@ -70,11 +70,19 @@ describe("taskMenuItems mirrors the native TaskContextMenu across its state matr
     expect(run.reopen).not.toHaveBeenCalled();
   });
 
-  it("uses the native client's wording in both languages", () => {
+  it("uses the native client's wording, with \"won't do\" for cancel, in both languages", () => {
     const labels = (language: string) =>
       entries(taskMenuItems(task({ seriesId: "s" }), { language, online: true, commands: commands() })).map((item) => item.label);
-    expect(labels("zh-CN")).toEqual(["完成", "稍后提醒 10 分钟", "改期到明天", "编辑…", "取消", "跳过本次", "删除…"]);
-    expect(labels("en")).toEqual(["Done", "Snooze for 10 minutes", "Move to tomorrow", "Edit…", "Cancel", "Skip this occurrence", "Delete…"]);
+    expect(labels("zh-CN")).toEqual(["完成", "稍后提醒 10 分钟", "改期到明天", "编辑…", "不做了", "跳过本次", "删除…"]);
+    expect(labels("en")).toEqual(["Done", "Snooze for 10 minutes", "Move to tomorrow", "Edit…", "Won't do", "Skip this occurrence", "Delete…"]);
+  });
+
+  it("gives every item a distinct one-key accelerator and shows it", () => {
+    const items = entries(taskMenuItems(task({ seriesId: "s" }), { language: "zh-CN", online: true, commands: commands() }));
+    const keys = items.map((item) => item.accessKey);
+    expect(keys).toEqual(["D", "S", "T", "E", "W", "K", "Delete"]);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(items.map((item) => item.shortcut)).toEqual(["D", "S", "T", "E", "W", "K", "Del"]);
   });
 
   it("disables the items, not the menu, while a write is in flight", () => {

@@ -51,7 +51,7 @@ CLI, MCP, the native macOS client and the shared desktop preview are thin client
 |---|---|---|---|
 | GET | `/v1/health` | – | `{ ok, runtimeVersion, pid }` (no auth) |
 | GET | `/v1/context` | – | `{ now, timezone, today, localNow, weekday, runtimeVersion }` |
-| GET | `/v1/tasks` | `status` (repeatable), `project`, `seriesId`, `q`, `from`, `to`, `includeUnscheduled`, `limit` | `{ tasks: Task[] }` (runtime order: overdue → due → scheduled → unscheduled, then priority) |
+| GET | `/v1/tasks` | `status` (repeatable), `project`, `seriesId`, `q`, `from`, `to`, `includeUnscheduled`, `limit` | `{ tasks: Task[] }` (runtime order: overdue → due → scheduled → unscheduled, then priority, due, plan day and time) |
 | POST | `/v1/tasks` | CreateTaskInput (see below) | `201 { task, series? }` |
 | GET | `/v1/tasks/:id` | – | `{ task, series?, reminder? }` |
 | PATCH | `/v1/tasks/:id` | UpdateTaskInput (`expectedVersion?`, partial update, `null` clears nullable fields) | `{ task }` |
@@ -187,7 +187,7 @@ CLI edits accept repeated `--remove-attachment ID` together with `--attach PATH`
   "completed": [ Task ]
 }
 ```
-`items` is ordered by the runtime (section order overdue → must → scheduled, then priority, due, created).
+`items` is ordered by the runtime (section order overdue → must → scheduled; then priority, due, plan — a day's plans as a timeline: by day, tasks with a `scheduledAt` first by time, then date-only ones — and created).
 `completed` is tasks completed on the local date (by actual completion time).
 
 ### NextResult

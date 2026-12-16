@@ -71,7 +71,7 @@ After the panel closes, a small edge bar shows how many tasks remain today. Hove
 | Task | How to do it |
 | --- | --- |
 | Add a task without opening the panel | **＋ Add task**. Type a title and press `Enter`, or choose a priority and reminder first. Tomorrow’s reminder keeps the task on Today. [Quick add demo](assets/readme/dinggao-quick.webp) |
-| Handle a reminder | Complete it, snooze for 10 minutes or an hour, or enter a custom duration. A blue dot marks unhandled reminders after the bar retracts. [Reminder demo](assets/readme/dinggao-reminders.webp) |
+| Handle a reminder | Complete it, snooze for 10 minutes or an hour, or enter a custom duration. An orange dot marks unhandled reminders after the bar retracts. [Reminder demo](assets/readme/dinggao-reminders.webp) |
 | Capture a list or selection | `Ctrl+Alt+N` opens capture. Start typing to choose a day and priority. `Ctrl+Alt+Shift+N` requests selected text from the foreground app. Review suggested schedules and multiline entries before saving. |
 | Organize your day | Press `Ctrl+K` in the panel to find tasks and tools. Try the [inbox and batch actions](docs/inbox.md), [checklists](docs/checklists.md), focus timer, planner or [workflow links](docs/workflow.md). |
 

@@ -102,7 +102,7 @@ impl<'pixels> Canvas<'pixels> {
                 let transmitted = 0.085 * falloff(cold, 11.);
                 let total = neutral + transmitted;
                 alpha(
-                    mix(0x020305, 0x5273aa, transmitted / total.max(0.001)),
+                    mix(0x020305, 0x9a5a3c, transmitted / total.max(0.001)),
                     total,
                 )
             };
@@ -185,7 +185,7 @@ impl<'pixels> Canvas<'pixels> {
     fn bead(&mut self, horizontal: f32, vertical: f32, radius: f32, tint: f32) {
         let point = [horizontal, vertical, horizontal, vertical];
         self.line(point, radius * 2. + 2.6, BLACK, 1.);
-        self.line(point, radius * 2., mix(0x3479f4, 0xc6e9ff, tint), 1.);
+        self.line(point, radius * 2., mix(0xf26a2e, 0xffe2d2, tint), 1.);
     }
 
     fn sweep(&mut self, radius: f32, phase: f32) {
@@ -234,7 +234,7 @@ impl<'pixels> Canvas<'pixels> {
             let length = head - tail * fade;
             let next = point(length);
             if (0. ..=2. * half).contains(&length) {
-                let color = mix(0xc6e9ff, 0x2465ea, smooth(fade * 2.4));
+                let color = mix(0xffe2d2, 0xf26a2e, smooth(fade * 2.4));
                 self.line(
                     [previous.0, previous.1, next.0, next.1],
                     1.65 - 0.7 * fade,
@@ -269,8 +269,8 @@ impl<'pixels> Canvas<'pixels> {
                 } else {
                     (stroke - head).clamp(0., 1.)
                 };
-                let ice = mix(0x448aff, 0xc6ecff, smooth(1. - head / (5. * self.scale)));
-                self.ink(column, row, mix(0x253753, ice, fill), coverage);
+                let ice = mix(0xff8a50, 0xffe2d2, smooth(1. - head / (5. * self.scale)));
+                self.ink(column, row, mix(0x3d2a20, ice, fill), coverage);
             }
         }
     }
@@ -291,7 +291,7 @@ impl<'pixels> Canvas<'pixels> {
                 [center_x, center_y],
                 lens_size + 2. + 3. * light.pulse,
                 1.35,
-                mix(BLACK, 0xa3d9ff, 0.85 * light.pulse),
+                mix(BLACK, 0xffb08c, 0.85 * light.pulse),
             );
         }
         let [horizontal, vertical, radius] =
@@ -332,11 +332,11 @@ fn glass(across: f32, down: f32, squared: f32, drift: f32, cosine: f32) -> u32 {
         let plane = 1. + (normal + 0.55) * bend / (eta - normal * bend);
         let stripe = (down + across * (0.36 - drift * 0.33)) * plane - 0.15 * drift;
         let depth = smooth((stripe + 0.44) / 0.68);
-        let body = mix(0xc6e9ff, 0x2465ea, depth);
+        let body = mix(0xffe2d2, 0xf26a2e, depth);
         let trough = smooth((stripe + 0.13) / 0.46);
-        let base = mix(body, 0x082558, trough * 0.92);
+        let base = mix(body, 0x4a1604, trough * 0.92);
         let caustic = smooth(1. - (stripe - 0.37 - 0.026 * cosine).abs() / 0.19);
-        mix(base, 0x91d6ff, caustic * 0.92)
+        mix(base, 0xffbf9e, caustic * 0.92)
     };
     let refracted = (sample(1. / 1.48) & 0xff0000)
         | (sample(1. / 1.50) & 0x00ff00)
@@ -345,5 +345,5 @@ fn glass(across: f32, down: f32, squared: f32, drift: f32, cosine: f32) -> u32 {
     let rim = smooth((squared - 0.73) / 0.27);
     let specular =
         smooth(1. - ((across + 0.32 - drift * 0.26).powi(2) + (down + 0.56).powi(2)) / 0.13);
-    mix(refracted, 0xeaf7ff, fresnel + rim * 0.38 + specular * 0.88)
+    mix(refracted, 0xfff4ee, fresnel + rim * 0.38 + specular * 0.88)
 }

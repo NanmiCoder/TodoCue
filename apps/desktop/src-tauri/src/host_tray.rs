@@ -99,7 +99,7 @@ pub fn desktop_entries(
             if l == "en" {
                 format!("{} left today", state.remaining)
             } else {
-                format!("今日剩余 {} 项", state.remaining)
+                format!("今天剩余 {} 项", state.remaining)
             },
             false,
         ),
@@ -152,7 +152,7 @@ pub fn tooltip(state: &TrayState) -> String {
     if l == "en" {
         format!("TodoCue · {} left today", state.remaining)
     } else {
-        format!("TodoCue · 今日剩余 {} 项", state.remaining)
+        format!("TodoCue · 今天剩余 {} 项", state.remaining)
     }
 }
 
@@ -253,7 +253,7 @@ mod tests {
                 "reconnect", "settings", "login", "-", "quit"
             ]
         );
-        assert_eq!(label(&list, "remaining"), "今日剩余 3 项");
+        assert_eq!(label(&list, "remaining"), "今天剩余 3 项");
         assert_eq!(label(&list, "next"), "下一项：写周报");
         assert!(matches!(
             list.iter().find(|e| matches!(e, Entry::Item { id: "login", .. })),

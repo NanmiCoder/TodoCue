@@ -25,17 +25,17 @@
 }
 .smart-capture :is(textarea, select, input:not([type=checkbox])) {
   width: 100%;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
   padding: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   min-height: 30px;
 }
 .smart-capture .capture-source textarea {
   padding: 10px;
   line-height: 1.6;
-  font-size: 13px;
+  font-size: var(--fs-md);
   min-height: 72px;
 }
 .smart-capture .capture-info,
@@ -54,18 +54,18 @@
 .smart-capture .form-footer .muted,
 .smart-capture p {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .smart-capture .capture-preview {
   padding: 10px 12px;
-  border-radius: 16px;
+  border-radius: var(--r-md);
   min-width: 0;
 }
 .smart-capture .capture-heading input:not([type=checkbox]) {
   padding-inline: 2px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
   background: transparent;
 }

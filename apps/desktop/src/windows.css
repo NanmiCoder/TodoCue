@@ -17,31 +17,57 @@ body[data-platform="windows"][data-surface="panel"] {
   --dg-muted: #626974;
   --dg-line: #05060818;
   --dg-soft: #0506080a;
-  --dg-blue: #1857d4;
-  --dg-ice: #c6e9ff;
-  --dg-mono: "JetBrains Mono", "SF Mono", Consolas, "Microsoft YaHei UI", monospace;
+  /* One accent, as on macOS (docs/design/dial.md): signal orange for fills (progress, the lit
+     selection, the primary disc), a deeper orange wherever it is text or a focus ring on paper
+     (5:1), and a separate red for overdue and urgent so the two never read as the same thing. */
+  --dg-brand: #f26a2e;
+  --dg-accent: #c2470f;
+  --dg-danger: #c9342b;
+  /* Figures line up through tabular numerals in the UI face; a monospace face made every value that
+     mixes digits and Chinese ("45 分钟", "今天 10:00") read as two fonts. Code keeps a real mono. */
+  --dg-mono: var(--win-font);
+  --dg-code: "JetBrains Mono", Consolas, "Microsoft YaHei UI", monospace;
+  /* Overshoot belongs to movement only; colour, opacity and shadow ease without it. */
   --dg-spring: cubic-bezier(.19, 1.14, .32, 1);
-  --dg-shadow: 0 6px 18px #05060814, 0 12px 36px #2465ea09;
-  --win-font: Inter, "SF Pro Text", "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --dg-ease: var(--ease-out);
+  --dg-fast: var(--dur-snap);
+  --dg-slow: var(--dur-settle);
+  /* Windows geometry: 4px controls, 8px cards and the window itself (the DWM rounds its corners at
+     8px too, so the shell and the Mica backdrop meet exactly). */
+  --r-xs: 4px;
+  --r-sm: 8px;
+  --r-md: 8px;
+  --r-lg: 8px;
+  --r-xl: 8px;
+  --r-shell: 8px;
+  --danger: var(--dg-danger);
+  --dg-shadow: 0 6px 18px #05060814, 0 12px 36px #0506080a;
+  --win-font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --win-display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --win-shell: var(--dg-bg);
   --win-surface: var(--dg-paper);
   --win-line: var(--dg-line);
   --win-ink: var(--dg-text);
   --win-subtle: var(--dg-muted);
   --win-hover: var(--dg-soft);
-  --win-accent: var(--dg-blue);
-  --win-solid: #205bdc;
+  --win-accent: var(--dg-accent);
+  --win-danger: var(--dg-danger);
+  /* Primary buttons flip the surface colour (ink on paper), as the Dial capsules do. */
+  --win-solid: var(--dg-text);
+  --win-on-solid: var(--dg-paper);
+  --win-solid-hover: color-mix(in srgb, var(--dg-text) 80%, var(--dg-paper));
+  --win-ring: color-mix(in srgb, var(--dg-text) 46%, var(--dg-paper));
   --win-halo: var(--dg-soft);
   --win-mist: var(--dg-line);
-  --win-tint: color-mix(in srgb, var(--dg-blue) 9%, var(--dg-paper));
-  --orange: var(--win-solid);
+  --win-tint: color-mix(in srgb, var(--dg-brand) 10%, var(--dg-paper));
+  --orange: var(--dg-brand);
   --win-gutter: clamp(14px, 5vw, 26px);
   --win-top: 9px;
   --win-border: color-mix(in srgb, var(--dg-text) 19%, var(--dg-paper));
   --muted: var(--dg-muted);
   --text: var(--dg-text);
   --frost: var(--dg-paper);
-  font: 14px/1.5 var(--win-font);
+  font: var(--fs-base)/1.5 var(--win-font);
   font-variant-numeric: tabular-nums;
   color: var(--dg-text);
   color-scheme: light dark;
@@ -58,22 +84,25 @@ body[data-platform="windows"][data-surface="panel"] {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--win-subtle) 48%, transparent) transparent;
   }
+  /* With Mica behind the window the shell lets the desktop's tint through; without it (Windows 10,
+     a plain browser) it stays opaque. */
+  &[data-backdrop="mica"] .panel-shell { background: color-mix(in srgb, var(--win-shell) 66%, transparent); }
   & .panel-shell {
     --frost: var(--win-surface);
     padding: var(--win-top) var(--win-gutter) 10px;
     gap: 8px;
     border: 1px solid var(--win-border);
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     overflow: hidden;
     background: var(--win-shell);
     box-shadow: none;
     outline: none;
   }
   & :is(.tile, .surface-card, .header-menu, .settings-page, .action-menu > div, .confirmation, .context-menu) {
-    border-radius: 9px;
+    border-radius: var(--r-sm);
   }
   & :is(.icon-button, .pill, .task-row, .search-field, .quick-disc, .tool-query, .tool-options button) {
-    border-radius: 6px;
+    border-radius: var(--r-xs);
   }
   & :is(.panel-header, .task-list, .header-menu, .context-menu, .notify-strip) {
     --text: var(--win-ink);
@@ -84,15 +113,15 @@ body[data-platform="windows"][data-surface="panel"] {
   & .panel-header[data-route] { padding: 0; min-height: 0; }
   & .panel-shell:has(.win-day) { background: var(--win-surface); }
   & .brand { position: relative; z-index: 1; height: 32px; gap: 2px; margin: 0 -6px 0 -1px; }
-  & .panel-header .brand > span { font: 600 14px/1.3 var(--win-font); }
+  & .panel-header .brand > span { font: 600 var(--fs-base)/1.3 var(--win-font); }
   & .brand > svg { width: 19px; height: 19px; margin-right: 5px; }
   & .brand .icon-button { background: transparent; width: 33px; height: 30px; color: var(--win-subtle); }
   & .brand .icon-button svg { width: 17px; height: 17px; }
   & .brand .icon-button:is(:hover, :focus-visible) { background: var(--win-hover); color: var(--win-ink); }
-  & .brand .icon-button.is-pinned { color: var(--win-accent); background: var(--win-tint); }
+  & .brand .more-button.is-pinned::after { box-shadow: 0 0 0 1.5px var(--win-shell); }
   & .brand > svg { filter: grayscale(1) contrast(1.4); }
   & .brand .icon-button:last-child:hover { background: var(--dg-text); color: var(--dg-paper); }
-  & .page-heading { margin: 14px 0 6px; font: 620 22px/1.35 var(--win-font); letter-spacing: -.45px; }
+  & .page-heading { margin: 14px 0 6px; font: 620 var(--fs-2xl)/1.35 var(--win-font); letter-spacing: -.45px; }
   & .win-day {
     display: flex;
     align-items: center;
@@ -103,18 +132,18 @@ body[data-platform="windows"][data-surface="panel"] {
   }
   & .win-date-copy { min-width: 0; }
   & .win-day h1 { margin: 0; font: 620 clamp(24px, 8.4vw, 33px)/1.26 var(--win-font); letter-spacing: -.045em; }
-  & .win-day time span { display: inline-block; margin-left: 10px; color: var(--dg-muted); font: 480 14px/1.4 var(--win-font); letter-spacing: 0; }
-  & .win-day p { margin: 6px 0 0; display: flex; align-items: center; flex-wrap: wrap; min-height: 24px; color: var(--dg-muted); font-size: 12px; }
+  & .win-day time span { display: inline-block; margin-left: 10px; color: var(--dg-muted); font: 480 var(--fs-base)/1.4 var(--win-font); letter-spacing: 0; }
+  & .win-day p { margin: 6px 0 0; display: flex; align-items: center; flex-wrap: wrap; min-height: 24px; color: var(--dg-muted); font-size: var(--fs-sm); }
   & .win-day p > span:first-child::after { content: "/"; opacity: .55; margin: 0 8px; }
-  & .win-day p button { display: flex; align-items: center; height: 25px; padding-inline: 3px; margin-left: -3px; color: inherit; border-radius: 5px; }
+  & .win-day p button { display: flex; align-items: center; height: 25px; padding-inline: 3px; margin-left: -3px; color: inherit; border-radius: var(--r-xs); }
   & .win-day p button:hover { color: var(--dg-text); background: var(--dg-soft); }
   & .dg-gauge { position: relative; height: 96%; aspect-ratio: 1; max-width: 36%; margin-right: -5px; flex: none; }
   & .dg-gauge canvas { display: block; width: 100%; height: 100%; position: absolute; inset: 0; pointer-events: none; }
   & .win-views { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 4px; border-bottom: 1px solid var(--dg-line); }
-  & .win-views button { display: flex; position: relative; align-items: center; justify-content: center; gap: 7px; height: 39px; font-size: 13px; color: var(--dg-muted); border-radius: 6px 6px 0 0; }
+  & .win-views button { display: flex; position: relative; align-items: center; justify-content: center; gap: 7px; height: 39px; font-size: var(--fs-md); color: var(--dg-muted); border-radius: var(--r-xs) var(--r-xs) 0 0; }
   & .win-views button:hover { background: var(--dg-soft); color: var(--dg-text); }
   & .win-views button[aria-current] { color: var(--dg-text); font-weight: 620; }
-  & .win-views button::after { content: ""; position: absolute; bottom: -1px; height: 2px; inset-inline: 12%; background: currentColor; transform: scaleX(0); }
+  & .win-views button::after { content: ""; position: absolute; bottom: -1px; height: 2px; inset-inline: 12%; border-radius: 1px; background: var(--dg-brand); transform: scaleX(0); }
   & .win-views button[aria-current]::after { transform: scaleX(1); }
   & .page-content { gap: 8px; }
   & .quick-add {
@@ -122,24 +151,28 @@ body[data-platform="windows"][data-surface="panel"] {
     margin: 6px 0 0;
     padding: 6px 7px;
     border: 1px solid var(--dg-line);
-    border-radius: 13px;
+    border-radius: var(--r-md);
     background: var(--dg-bg);
     box-shadow: none;
   }
   & .quick-add:focus-within { background: var(--dg-paper); border-color: var(--win-border); box-shadow: var(--dg-shadow); }
   & .quick-row { gap: 9px; }
-  & .quick-row input { font-size: 14px; color: var(--dg-text); caret-color: var(--dg-blue); }
+  & .quick-row input { font-size: var(--fs-base); color: var(--dg-text); caret-color: var(--dg-brand); }
   & .quick-row input::placeholder { color: var(--dg-muted); opacity: 1; }
   & .quick-row .icon-button { display: grid; place-items: center; color: var(--dg-muted); background: transparent; }
   & .quick-row .icon-button:hover { background: var(--dg-soft); color: var(--dg-text); }
   & .quick-disc { height: 32px; width: 32px; border-radius: 50%; color: var(--dg-paper); background: var(--dg-text); }
-  & .quick-disc:is(:hover, .focused) { background: var(--win-solid); color: white; }
+  & .quick-disc:is(:hover, .focused) { background: var(--dg-brand); color: #fff; }
   & .quick-disc:disabled { opacity: .6; }
   @media (prefers-reduced-motion: no-preference) {
-    & .win-views button::after { transition: transform .35s var(--dg-spring); }
-    & :is(.quick-add, .quick-disc, .win-views button, .brand .icon-button, .list-scroll .task-row, .desktop-controls button) {
-      transition: background-color .22s var(--dg-spring), color .22s var(--dg-spring), box-shadow .3s var(--dg-spring), transform .26s var(--dg-spring);
+    & .win-views button::after { transition: transform var(--dg-slow) var(--dg-spring); }
+    & :is(.quick-add, .quick-disc, .win-views button, .brand .icon-button, .list-scroll .task-row, .desktop-controls button,
+      .list-scroll .drag-handle) {
+      transition: background-color var(--dg-fast) var(--dg-ease), color var(--dg-fast) var(--dg-ease),
+        border-color var(--dg-fast) var(--dg-ease), opacity var(--dg-fast) var(--dg-ease),
+        box-shadow var(--dg-slow) var(--dg-ease), transform var(--dg-slow) var(--dg-spring);
     }
+    & .list-scroll .check::before { transition: border-color var(--dg-fast) var(--dg-ease), background-color var(--dg-fast) var(--dg-ease); }
     & :is(.quick-disc, .brand .icon-button, .desktop-controls button):active { transform: scale(.94); }
   }
   & .win-quick-options {
@@ -151,18 +184,20 @@ body[data-platform="windows"][data-surface="panel"] {
     min-height: 29px;
     border-top: 1px solid var(--win-line);
     color: var(--win-subtle);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     line-height: 1.4;
   }
   & .win-quick-options[role="status"] { color: var(--win-accent); padding-inline: 4px; }
-  & .win-quick-options button { padding-inline: 10px; border-radius: 7px; min-height: 28px; }
+  & .win-quick-options button { padding-inline: 10px; border-radius: var(--r-xs); min-height: 28px; }
   & .win-quick-options :is(button, label):hover { background: var(--win-hover); }
   & .win-quick-options button[aria-pressed="true"] { background: var(--win-tint); color: var(--win-accent); font-weight: 600; }
-  & .win-quick-options label { margin-left: auto; display: flex; align-items: center; padding-left: 6px; border-radius: 7px; min-width: 0; }
+  & .win-quick-options label { margin-left: auto; display: flex; align-items: center; padding-left: 6px; border-radius: var(--r-xs); min-width: 0; }
   & .win-quick-options label svg { color: var(--priority-ring, var(--win-subtle)); flex: none; }
   & .win-quick-options select { min-width: 0; font: inherit; color: inherit; background: none; border: 0; min-height: 28px; cursor: pointer; }
   & .win-quick-options option { background: var(--win-surface); color: var(--win-ink); }
   & .list-scroll { flex: 1; min-height: 0; overflow: auto; gap: 8px; }
+  /* Rows fade out under the footer instead of being cut mid-line, and the scrollbar keeps its own lane. */
+  & .list-scroll { scrollbar-gutter: stable; margin-right: -12px; padding-right: 2px; padding-bottom: 14px; mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
   & .list-scroll .task-list { padding: 0; flex: 1 0 auto; overflow: visible; }
   & :is(.task-list, .tab-swap):has(.win-empty) { display: flex; flex-direction: column; }
   & .tab-swap:has(.win-empty) { flex: 1; }
@@ -176,43 +211,59 @@ body[data-platform="windows"][data-surface="panel"] {
     text-align: center;
     color: var(--win-subtle);
   }
-  & .win-empty h2 { margin: 10px 0 6px; font: 600 17px/1.4 var(--win-font); color: var(--win-ink); }
-  & .win-empty p { font-size: 13px; line-height: 1.6; margin: 0; }
+  & .win-empty h2 { margin: 10px 0 6px; font: 600 var(--fs-xl)/1.4 var(--win-font); color: var(--win-ink); }
+  & .win-empty p { font-size: var(--fs-md); line-height: 1.6; margin: 0; }
   & .win-next { flex-shrink: 0; border-bottom: 1px solid var(--win-line); padding-bottom: 5px; }
-  & :is(.win-next, .task-list) h3 { font-size: 13px; color: var(--win-subtle); margin: 0; padding: 10px 4px 4px; }
-  & :is(.task-list h3 span, .eyebrow, .task-time, .task-meta, .detail-status, .search-hint, .group-reset) { font-size: 12px; }
+  & :is(.win-next, .task-list) h3 { font-size: var(--fs-md); color: var(--win-subtle); margin: 0; padding: 10px 4px 4px; }
+  & :is(.task-list h3 span, .eyebrow, .task-time, .task-meta, .detail-status, .search-hint, .group-reset) { font-size: var(--fs-sm); }
   & .task-list .search-field { background: var(--win-surface); color: var(--win-subtle); border: 1px solid var(--win-line); padding: 7px 10px; margin: 2px 0 6px; }
-  & .task-list .search-field input { color: var(--win-ink); font-size: 14px; }
+  & .task-list .search-field input { color: var(--win-ink); font-size: var(--fs-base); }
   & .task-list .search-field input::placeholder { color: var(--win-subtle); }
-  & .task-title { font-size: 15px; font-weight: 500; line-height: 1.5; }
-  & .list-scroll .task-row { padding: 11px 3px; gap: 6px; min-height: 48px; border-radius: 9px; }
+  & .task-title { font-size: var(--fs-lg); font-weight: 500; line-height: 1.5; }
+  & .list-scroll .task-row { padding: 11px 3px; gap: 6px; min-height: 48px; border-radius: var(--r-sm); }
   & .list-scroll .task-row:not(:last-child)::after { content: ""; position: absolute; inset: auto 5px 0 45px; height: 1px; background: var(--win-line); pointer-events: none; }
   & .list-scroll .task-row:is(:hover, :focus-within) { background: var(--win-hover); }
-  & .task-time { font-family: var(--dg-mono); font-variant-numeric: tabular-nums; }
+  /* Drag handles appear with the row they move, not as a standing column of dots. */
+  & .list-scroll .task-row .drag-handle { opacity: 0; }
+  & .list-scroll .task-row:is(:hover, :focus-within) .drag-handle, & .list-scroll .drag-handle:focus-visible { opacity: 1; }
+  & .list-scroll .overdue { color: var(--win-danger); }
+  & .task-time { font-family: var(--win-font); font-variant-numeric: tabular-nums; color: var(--win-subtle); }
   & .list-scroll .task-meta { gap: 4px 9px; line-height: 1.5; font-variant-numeric: tabular-nums; }
   & .list-scroll .task-meta span:has(> svg) { display: inline-flex; gap: 4px; align-items: center; }
   & .list-scroll .task-meta svg { flex: none; }
   & .list-scroll .project-badge { border: 0; font: inherit; padding: 0; color: var(--dg-muted); background: transparent; }
   & .list-scroll :is(.task-row-actions .icon-button, .drag-handle, .check, .search-clear, .group-reset) { color: var(--win-subtle); }
   & .list-scroll :is(.check, .task-row-actions .icon-button, .search-clear):hover { background: var(--win-hover); color: var(--win-accent); }
-  & [data-priority="low"] { --priority-ring: var(--dg-muted); }
-  & [data-priority="medium"], & [data-priority="high"] { --priority-ring: var(--dg-text); }
-  & .list-scroll .check:not(.is-done)::before { border: 1.5px solid var(--priority-ring, var(--win-border)); background: transparent; }
-  & .list-scroll [data-priority="low"] .check:not(.is-done)::before { border-style: dashed; }
-  & .list-scroll [data-priority="medium"] .check:not(.is-done)::before { border-width: 2px; }
-  & .list-scroll [data-priority="high"] .check:not(.is-done)::before { border: 4px double var(--dg-text); }
-  & .list-scroll .check:not(.is-done):hover::before { border-color: var(--dg-blue); background: var(--win-tint); }
+  /* The circle only says "this can be ticked" and looks the same on every row; priority is the flag
+     in the metadata line (red for urgent, ink for important, an outline for low). */
+  & [data-priority="low"] { --priority-tone: var(--dg-muted); }
+  & [data-priority="medium"] { --priority-tone: var(--dg-text); }
+  & [data-priority="high"] { --priority-tone: var(--dg-danger); }
+  & .priority-flag { flex: none; color: var(--priority-tone, var(--dg-muted)); }
+  & .priority-flag:is([data-level="medium"], [data-level="high"]) path { fill: currentColor; }
+  & .list-scroll .check:not(.is-done)::before { border: 1.5px solid var(--win-ring); background: transparent; }
+  & .list-scroll .check:not(.is-done):hover::before { border-color: var(--dg-brand); background: var(--win-tint); }
   & .list-scroll .check:hover::after { background: var(--dg-soft); }
-  & .list-scroll .check.is-done { color: var(--dg-paper); }
-  & .list-scroll .check.is-done::before { background: var(--dg-text); border-color: var(--dg-text); }
+  & .list-scroll .check.is-done { color: #fff; }
+  & .list-scroll .check.is-done::before { background: var(--dg-brand); border-color: var(--dg-brand); }
   & .list-scroll .task-row.is-completed .task-title { color: var(--win-subtle); }
   & .completed-today { margin-top: 8px; border-top: 1px solid var(--win-line); padding: 6px 0 0; }
-  & .completed-today-heading > button { min-height: 34px; padding: 6px; border-radius: 5px; font-size: 13px; color: var(--win-subtle); }
+  & .completed-today-heading > button { min-height: 34px; padding: 6px; border-radius: var(--r-xs); font-size: var(--fs-md); color: var(--win-subtle); }
   & .completed-today-heading > button:last-child { color: var(--win-accent); }
   & .completed-today-heading > button:hover { background: var(--win-hover); }
   & .desktop-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); position: relative; align-items: center; gap: 4px; flex: none; padding-top: 8px; border-top: 1px solid var(--win-line); }
   & .desktop-controls::before { content: ""; position: absolute; top: 16px; left: 50%; height: 18px; width: 1px; background: var(--win-line); }
-  & :is(.desktop-controls button, .edge-preview-button) { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 34px; color: var(--win-subtle); font-size: 13px; border-radius: 6px; }
+  /* A notification problem is a red bell at the end of the footer; its card opens upwards. */
+  & .desktop-controls:has(> .notify-badge) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px; }
+  & .desktop-controls:has(> .notify-badge)::before { left: calc(50% - 17px); }
+  & .desktop-controls .notify-badge-button { width: 34px; padding: 0; justify-content: center; }
+  & .desktop-controls .notify-badge-label { display: none; }
+  & .desktop-controls .notify-badge-button { color: var(--win-danger); }
+  & .desktop-controls .notify-warn .notify-badge-button { color: var(--dg-accent); }
+  & .notify-badge-button:hover { background: var(--win-hover); }
+  & .notify-dot { box-shadow: 0 0 0 1.5px var(--win-shell); }
+  & .notify-badge .notify-strip { width: min(300px, calc(100vw - 2 * var(--win-gutter))); right: 0; box-shadow: var(--dg-shadow); }
+  & :is(.desktop-controls button, .edge-preview-button) { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 34px; color: var(--win-subtle); font-size: var(--fs-md); border-radius: var(--r-xs); }
   & .desktop-controls button:nth-of-type(1) { grid-column: 1; grid-row: 1; }
   & .desktop-controls button:nth-of-type(2) { grid-column: 2; grid-row: 1; }
   & :is(.desktop-controls button, .edge-preview-button):enabled:hover { background: var(--win-hover); color: var(--win-ink); }
@@ -227,56 +278,61 @@ body[data-platform="windows"][data-surface="panel"] {
     --s-accent-soft: var(--win-tint);
     font-family: var(--win-font);
   }
-  & .settings-tab { font-size: 12px; }
-  & .settings-theme :is(.settings-select, .settings-select-item, .settings-button, label, summary) { font-size: 13px; }
-  & .settings-theme :is(p, footer, output, dl) { font-size: 12px; }
+  & .settings-tab { font-size: var(--fs-sm); }
+  & .settings-theme :is(.settings-select, .settings-select-item, .settings-button, label, summary) { font-size: var(--fs-md); }
+  & .settings-theme :is(p, footer, output, dl) { font-size: var(--fs-sm); }
   & .settings-theme :is(.settings-button.is-primary, .settings-switch[data-state="checked"]) {
     background: var(--win-solid);
     border-color: var(--win-solid);
-    color: white;
+    color: var(--win-on-solid);
   }
   & .settings-theme .tw\:overflow-y-auto { scrollbar-width: thin; scrollbar-color: var(--win-border) transparent; }
   & .settings-page .edge-preview-button { margin-top: 8px; padding-inline: 12px; border: 1px solid var(--win-border); color: var(--win-accent); }
-  & .edge-preview-error { display: block; grid-column: 1 / -1; grid-row: 2; font-size: 12px; color: var(--win-accent); }
+  & .edge-preview-error { display: block; grid-column: 1 / -1; grid-row: 2; font-size: var(--fs-sm); color: var(--win-accent); }
   & :is(.header-menu, .context-menu, .detail-actions .action-menu > div) { background: var(--win-surface); border: 1px solid var(--win-line); padding: 5px; box-shadow: var(--dg-shadow); }
-  & :is(.header-menu, .context-menu, .detail-actions .action-menu) button { font-size: 13px; color: var(--win-ink); border-radius: 5px; min-height: 32px; }
+  & :is(.header-menu, .context-menu, .detail-actions .action-menu) button { font-size: var(--fs-md); color: var(--win-ink); border-radius: var(--r-xs); min-height: 32px; }
   & :is(.header-menu, .context-menu, .detail-actions .action-menu) button:hover { background: var(--win-hover); }
   & :is(.header-menu-divider, .context-menu-divider) { background: var(--win-line); }
-  & :is(.context-menu, .detail-actions .action-menu) .danger { color: var(--dg-text); font-weight: 650; }
+  & :is(.context-menu, .detail-actions .action-menu) .danger { color: var(--win-danger); font-weight: 500; }
   & .header-menu { max-height: calc(100% - 54px); overflow-y: auto; }
-  & .notify-strip { font-size: 13px; border: 1px solid var(--win-mist); background: var(--win-tint); padding: 8px 10px; gap: 7px; }
-  & .notify-strip > svg { color: var(--win-accent); }
-  & .notify-action { font-size: 12px; border-radius: 5px; padding: 6px 9px; border: 1px solid var(--win-mist); color: var(--win-accent); background: var(--win-surface); }
+  /* A standing status, not an alert: one quiet line in the colour of its severity. */
+  & .notify-strip { font-size: var(--fs-sm); line-height: 1.45; border: 1px solid var(--win-line); background: var(--win-surface); padding: 6px 8px 6px 10px; gap: 8px; }
+  & .notify-strip .notify-message { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--win-subtle); }
+  & .notify-strip > svg { flex: none; color: var(--win-accent); }
+  & .notify-strip.notify-error { border-color: color-mix(in srgb, var(--dg-danger) 28%, var(--dg-paper)); background: color-mix(in srgb, var(--dg-danger) 5%, var(--dg-paper)); }
+  & .notify-strip.notify-error > svg { color: var(--win-danger); }
+  & .notify-action { flex: none; font-size: var(--fs-sm); border-radius: var(--r-xs); padding: 5px 9px; border: 1px solid var(--win-border); color: var(--win-ink); background: var(--win-surface); }
   & .notify-action:hover:not(:disabled) { background: var(--win-hover); }
   & .tool-directory { padding: 0; gap: 8px; background: transparent; }
   & .tool-query { background: var(--win-surface); border: 1px solid var(--win-border); min-height: 40px; }
-  & .tool-options button { color: var(--win-ink); font-size: 14px; min-height: 40px; }
+  & .tool-options button { color: var(--win-ink); font-size: var(--fs-base); min-height: 40px; }
   & .tool-options button[aria-selected="true"] { background: var(--win-tint); color: var(--win-accent); }
   & .detail-page { padding-top: 0; background: transparent; }
   & .detail-scroll { flex: 1; min-height: 0; gap: 12px; padding: 2px 2px 10px; }
   & .detail-scroll > * { flex-shrink: 0; }
   & .detail-title { padding: 4px 2px 0; }
-  & .detail-title h1 { margin: 6px 0; font: 600 21px/1.4 var(--win-font); }
-  & .detail-title p { font-size: 14px; line-height: 1.6; color: var(--win-subtle); }
+  & .detail-title h1 { margin: 6px 0; font: 600 var(--fs-2xl)/1.4 var(--win-font); }
+  & .detail-title p { font-size: var(--fs-base); line-height: 1.6; color: var(--win-subtle); }
   & .detail-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
   & .detail-shortcuts .pill { flex: 1 0 auto; margin: 0; padding: 6px 8px; gap: 6px; }
   & .surface-card { padding: 12px; border: 1px solid var(--win-line); background: var(--win-surface); }
-  & .surface-card h3 { font-size: 14px; color: var(--win-ink); font-weight: 600; margin: 0 0 6px; }
-  & .surface-card h3 .pill { margin: 0 0 0 auto; font-size: 13px; }
+  & .surface-card h3 { font-size: var(--fs-base); color: var(--win-ink); font-weight: 600; margin: 0 0 6px; }
+  & .surface-card h3 .pill { margin: 0 0 0 auto; font-size: var(--fs-md); }
   & .detail-files { order: 2; padding-block: 9px; }
   & .detail-files h3:only-child { margin: 0; }
-  & .detail-field { font-size: 13px; line-height: 1.5; padding: 6px 0; }
+  & .detail-field { font-size: var(--fs-md); line-height: 1.5; padding: 6px 0; }
   & .detail-field > span:last-child { text-align: end; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   & .detail-field[data-field="bell"] :is(svg, span:last-child) { color: var(--win-accent); font-weight: 600; }
-  & :is(.detail-page .muted, .detail-status, .reminder-status) { font-size: 13px; }
-  & .pill { font-size: 13px; font-weight: 500; }
+  & :is(code, pre) { font-family: var(--dg-code); }
+  & :is(.detail-page .muted, .detail-status, .reminder-status) { font-size: var(--fs-md); }
+  & .pill { font-size: var(--fs-md); font-weight: 500; }
   & :is(.snooze-dialog, .reschedule-dialog) {
     --rim: var(--win-border);
-    font: 13px/1.5 var(--win-font);
+    font: var(--fs-md)/1.5 var(--win-font);
     color: var(--win-ink);
     background: var(--win-surface);
     border: 1px solid var(--win-border);
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     box-shadow: var(--dg-shadow);
   }
   & :is(.snooze-dialog, .reschedule-dialog)::backdrop { background: #05060859; }
@@ -284,7 +340,7 @@ body[data-platform="windows"][data-surface="panel"] {
   & :is(.snooze-dialog, .reschedule-dialog) input { accent-color: var(--win-accent); }
   & :is(.snooze-dialog, .reschedule-dialog) :is(button, select, input:not([type="radio"])) {
     min-height: 34px;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     border: 1px solid var(--win-border);
     background: var(--win-shell);
     color: var(--win-ink);
@@ -298,23 +354,23 @@ body[data-platform="windows"][data-surface="panel"] {
   & :is(.inbox-line .inbox-main, .inbox-filters button[aria-pressed="true"], .protection .protection-primary) {
     background: var(--win-solid);
     border-color: transparent;
-    color: white;
+    color: var(--win-on-solid);
   }
-  & :is(.snooze-dialog, .reschedule-dialog) button[type="submit"]:enabled:hover { background: #164bbe; }
+  & :is(.snooze-dialog, .reschedule-dialog) button[type="submit"]:enabled:hover { background: var(--win-solid-hover); }
   & .pill.secondary { color: var(--win-ink); background: var(--win-surface); border: 1px solid var(--win-line); }
   & .pill.secondary:hover:enabled { background: var(--win-tint); border-color: var(--win-mist); }
-  & .detail-status .priority-high { color: var(--dg-text); font-weight: 700; }
+  & .detail-status .priority-high { color: var(--win-danger); font-weight: 600; }
   & .detail-status .priority-medium { color: var(--dg-text); font-weight: 600; }
   & .detail-status .priority-low { color: var(--dg-muted); }
   & .detail-actions { gap: 8px; padding: 10px 1px 0; flex: none; border-top: 1px solid var(--win-line); }
-  & .detail-actions .pill { min-height: 34px; font-size: 13px; padding: 6px 10px; margin: 0; }
-  & .detail-actions .detail-primary { min-height: 40px; font-size: 14px; font-weight: 600; background: var(--win-solid); color: white; }
-  & .detail-actions .detail-primary:hover:enabled { background: #164bbe; }
-  & .detail-primary .orange-disc { color: white; background: transparent; height: 22px; width: 22px; }
+  & .detail-actions .pill { min-height: 34px; font-size: var(--fs-md); padding: 6px 10px; margin: 0; }
+  & .detail-actions .detail-primary { min-height: 40px; font-size: var(--fs-base); font-weight: 600; background: var(--win-solid); color: var(--win-on-solid); }
+  & .detail-actions .detail-primary:hover:enabled { background: var(--win-solid-hover); }
+  & .detail-primary .orange-disc { color: #fff; background: var(--dg-brand); height: 22px; width: 22px; }
   & .detail-action-row { gap: 6px; }
   & .detail-action-row > button { flex: 1 0 auto; }
-  & .detail-action-row .detail-snooze { color: var(--win-accent); }
-  & .detail-more summary { width: 34px; height: 34px; border-radius: 6px; color: var(--win-ink); background: var(--win-surface); border: 1px solid var(--win-line); }
+  & .detail-action-row .detail-snooze { color: var(--win-ink); }
+  & .detail-more summary { width: 34px; height: 34px; border-radius: var(--r-xs); color: var(--win-ink); background: var(--win-surface); border: 1px solid var(--win-line); }
   & .detail-more summary:hover { background: var(--win-hover); }
   & .detail-actions .action-menu > div { bottom: 39px; max-height: calc(100vh - 175px); overflow-y: auto; }
   & .operation-feedback {
@@ -326,9 +382,9 @@ body[data-platform="windows"][data-surface="panel"] {
     padding: 7px 7px 7px 12px;
     color: var(--dg-paper);
     background: var(--dg-text);
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     box-shadow: var(--dg-shadow);
-    font-size: 13px;
+    font-size: var(--fs-md);
   }
   & .operation-feedback[role="alert"] { font-weight: 600; }
   & .feedback-symbol {
@@ -339,10 +395,10 @@ body[data-platform="windows"][data-surface="panel"] {
     border-radius: 50%;
     background: var(--feedback-color);
     color: var(--dg-text);
-    font: 700 13px/1 var(--win-font);
+    font: 700 var(--fs-md)/1 var(--win-font);
   }
   & .operation-feedback .toast-message { overflow: auto; max-height: min(5.6em, 16vh); }
-  & .operation-feedback button { display: grid; place-items: center; min-width: 28px; min-height: 28px; border-radius: 4px; color: inherit; }
+  & .operation-feedback button { display: grid; place-items: center; min-width: 28px; min-height: 28px; border-radius: var(--r-xs); color: inherit; }
   & .operation-feedback button:hover { background: var(--win-hover); }
   & .operation-feedback .toast-undo { color: var(--feedback-color); text-decoration: underline; text-underline-offset: 3px; }
   @media (prefers-color-scheme: dark) {
@@ -352,8 +408,9 @@ body[data-platform="windows"][data-surface="panel"] {
     --dg-muted: #a5adb9;
     --dg-line: #ffffff24;
     --dg-soft: #ffffff0e;
-    --dg-blue: #92caff;
-    --dg-shadow: 0 6px 22px #0008, 0 12px 36px #2465ea0b;
+    --dg-accent: #ff8f6b;
+    --dg-danger: #ff7a70;
+    --dg-shadow: 0 6px 22px #0008, 0 12px 36px #0006;
     & .quick-add { background: var(--dg-soft); }
   }
   @media (max-height: 490px) {
@@ -361,7 +418,7 @@ body[data-platform="windows"][data-surface="panel"] {
     --win-gutter: 10px;
     & .panel-shell { gap: 5px; padding-bottom: 5px; }
     & .win-day { height: 70px; }
-    & .win-day h1 { font-size: 18px; }
+    & .win-day h1 { font-size: var(--fs-xl); }
     & .win-day p { margin-top: 0; }
     & .win-views { padding: 5px 0 0; }
     & .win-views button { height: 30px; }
@@ -373,7 +430,7 @@ body[data-platform="windows"][data-surface="panel"] {
   }
   @media (max-width: 320px) {
     --win-gutter: 9px;
-    & .win-views button { gap: 4px; font-size: 13px; }
+    & .win-views button { gap: 4px; font-size: var(--fs-md); }
     & .win-quick-options button { padding-inline: 6px; }
     & .brand .icon-button { width: 28px; }
     & .desktop-controls button { gap: 4px; }

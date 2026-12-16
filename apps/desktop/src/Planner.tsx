@@ -180,11 +180,11 @@ export function Planner({ language, board, refresh, openTask, startFocus }: Work
         <h3>{en ? "Daily report" : "工作日报"}<button className="planner-action" disabled={busy} onClick={() => void copy()}>
           {en ? "Copy Markdown" : "复制 Markdown"}
         </button></h3>
-        <details><summary>{en ? "Completed today" : "今日完成"} · {plan.completed.length}</summary>
+        <details><summary>{en ? "Completed today" : "今天完成"} · {plan.completed.length}</summary>
           <ul className="planner-list">{plan.completed.map(task => <li key={task.id}><Icon name="check" />
             <button className="planner-title" onClick={() => openTask(task)}>{task.title}</button></li>)}</ul>
         </details>
-        <details><summary>{en ? "Remaining" : "今日剩余"} · {plan.remaining.length}</summary>{rows(plan.remaining)}</details>
+        <details><summary>{en ? "Remaining" : "今天剩余"} · {plan.remaining.length}</summary>{rows(plan.remaining)}</details>
         <h4>{en ? "Tomorrow’s top three" : "明日三项"}</h4>
         {plan.topThree.length ? rows(plan.topThree) : <small>{en ? "Nothing planned yet." : "暂无计划。"}</small>}
       </section>

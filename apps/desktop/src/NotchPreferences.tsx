@@ -20,7 +20,7 @@ function DisplayPreview({ placement, offset, enabled, hasNotch, en }: {
         {[0, 1, 2, 3].map(index => <i key={index} className="tw:size-2 tw:rounded-xs tw:bg-(--s-line)" />)}
       </span>
       <span>⌃</span><span className="settings-preview-tray" /><span className="settings-preview-clock">9:41</span>
-      {!enabled && <span className="tw:absolute tw:right-3 tw:bottom-8 tw:rounded-md tw:border tw:border-(--s-line) tw:bg-(--s-surface) tw:px-2 tw:py-1">TodoCue · {en ? "3 left today" : "今日剩余 3 项"}</span>}
+      {!enabled && <span className="tw:absolute tw:right-3 tw:bottom-8 tw:rounded-md tw:border tw:border-(--s-line) tw:bg-(--s-surface) tw:px-2 tw:py-1">TodoCue · {en ? "3 left today" : "今天剩余 3 项"}</span>}
     </div> : <div className="tw:absolute tw:inset-x-0 tw:top-0 tw:flex tw:h-5 tw:items-center tw:justify-between tw:border-b tw:border-(--s-line) tw:bg-(--s-surface) tw:px-2.5 tw:text-[7px] tw:text-(--s-muted)"><span>{en ? "Menu bar" : "系统菜单栏"}</span><span className="tw:flex tw:gap-1"><i className="tw:size-1 tw:rounded-full tw:bg-(--s-muted)" /><i className="tw:size-1 tw:rounded-full tw:bg-(--s-muted)" /></span></div>}
     {hasNotch && <div className="tw:absolute tw:top-0 tw:left-1/2 tw:h-3 tw:w-11 tw:-translate-x-1/2 tw:rounded-b-md tw:bg-[#252526]" />}
     <div className={`tw:absolute ${platform === "windows" ? "tw:top-[19%] tw:left-[14%]" : "tw:top-[38%] tw:left-[23%]"} tw:h-[48%] tw:w-[55%] tw:rounded-md tw:border tw:border-(--s-line) tw:bg-(--s-surface) tw:p-2.5`}>
@@ -84,8 +84,8 @@ export function NotchPreferences({ settings, disabled, onChange }: {
           {([["tray", t("仅托盘", "Tray only")], ["edge", t("边缘浮条", "Edge bar")]] as const).map(([value, label]) => <RadioGroup.Item key={value} value={value} className="settings-segment tw:flex-1 tw:rounded-lg tw:px-2 tw:py-2 tw:text-xs tw:font-medium">{label}</RadioGroup.Item>)}
         </RadioGroup.Root>
         <p className={`tw:mt-2 ${hintClass}`} role="status">{settings.notchEnabled
-          ? t("收起主面板后，浮条显示今日剩余数。悬停 0.25 秒或点击展开清单，移开收起。有蓝点时点击查看提醒。右键打开菜单，可选择打开主面板或隐藏浮条 30 分钟。", "Hide the panel to see today’s count. Hover for 0.25 s or click to open the list. Move away to collapse. With a blue dot, click to review reminders. Right-click for options to open the main panel or hide the bar for 30 minutes.")
-          : t("不占桌面空间。悬停托盘图标看今日剩余，提醒照常送达。", "Keep the desktop clear. Hover over the tray icon for today’s count. Reminders still run.")}</p>
+          ? t("收起主面板后，浮条显示今天剩余数。悬停 0.25 秒或点击展开清单，移开收起。有橙点时点击查看提醒。右键打开菜单，可选择打开主面板或隐藏浮条 30 分钟。", "Hide the panel to see today’s count. Hover for 0.25 s or click to open the list. Move away to collapse. With an orange dot, click to review reminders. Right-click for options to open the main panel or hide the bar for 30 minutes.")
+          : t("不占桌面空间。悬停托盘图标看今天剩余，提醒照常送达。", "Keep the desktop clear. Hover over the tray icon for today’s count. Reminders still run.")}</p>
         {settings.notchEnabled && <EdgePreviewButton settings={settings} disabled={locked} />}
       </div>
     </> : <>

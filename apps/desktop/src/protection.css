@@ -16,12 +16,12 @@
   justify-content: space-between;
 }
 .protection h2 {
-  font-size: 15px;
+  font-size: var(--fs-lg);
   font-weight: 650;
 }
 .protection p, .protection small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .protection p {
   margin: 6px 0;
@@ -54,7 +54,7 @@
 .protection button {
   padding: 6px 10px;
   font-weight: 600;
-  border-radius: 18px;
+  border-radius: var(--r-lg);
   background: var(--frost);
 }
 .protection .protection-primary {
@@ -71,7 +71,7 @@
   background: var(--frost);
   backdrop-filter: blur(42px);
   border: 1px solid var(--rim);
-  border-radius: 16px;
+  border-radius: var(--r-md);
 }
 .protection-confirm strong {
   max-height: 5em;

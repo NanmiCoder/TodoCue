@@ -120,6 +120,21 @@ export function notificationBanner(doctor: DoctorReport | null | undefined, opti
   return null;
 }
 
+/** The two-to-four-word name of a banner, for the badge that stands in for it until it is opened. */
+export function bannerShortLabel(banner: Pick<NotificationBanner, "kind" | "severity">, language: string): string {
+  const en = language === "en";
+  switch (banner.kind) {
+    case "notDetermined": return en ? "Notifications not allowed" : "未允许通知";
+    case "denied": return en ? "Notifications off" : "通知已关闭";
+    case "invisible": return en ? "Notifications hidden" : "通知不会显示";
+    case "unregistered": return en ? "Notifications unavailable" : "通知不可用";
+    case "degraded": return en ? "Fallback notifications" : "通知走备用通道";
+    case "delivery": return banner.severity === "error"
+      ? en ? "Reminders not delivered" : "提醒未送达"
+      : en ? "Reminders delayed" : "提醒有延迟";
+  }
+}
+
 /** Toast after "重新发送". */
 export function retryResultLabel(requeued: number, language: string): string {
   const en = language === "en";

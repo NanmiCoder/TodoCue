@@ -57,8 +57,8 @@ function windowsStatus(notifier: Notifier, language: string): NotificationStatus
     state, reason, raw: notifier.authorization, actions: { request: false, openSettings, test },
   });
   if (!notifier.available) return status("unsupported", text(
-    "通知组件不可用，请重启 TodoCue。若仍未恢复，请重新安装。",
-    "Notifications are unavailable. Restart TodoCue or reinstall it if the problem persists.",
+    "提醒暂时弹不出来。请先重启 TodoCue；如果还是不行，再重新安装。",
+    "Reminders can’t pop up right now. Restart TodoCue first; if that doesn’t help, reinstall it.",
   ));
   if (notifier.registered === false) return status("unsupported", invisibleReason(notifier, "windows", language));
   switch (notifier.detail) {

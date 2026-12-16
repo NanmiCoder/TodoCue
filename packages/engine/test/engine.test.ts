@@ -221,6 +221,15 @@ describe("series", () => {
     ]);
   });
 
+  it("orders a day's plans as a timeline within a priority: timed by time, then date-only", () => {
+    const { engine } = makeEngine({ now: "2026-09-07T10:00:00.000Z" }); // 18:00 Asia/Shanghai
+    engine.createTask({ title: "整理", scheduledDate: "2026-09-07" });
+    engine.createTask({ title: "评审", scheduledAt: "2026-09-07T16:30" });
+    engine.createTask({ title: "晨跑", scheduledAt: "2026-09-07T07:00" });
+    engine.createTask({ title: "回电", priority: "high", scheduledDate: "2026-09-07" });
+    expect(engine.todayView().items.map((item) => item.task.title)).toEqual(["回电", "晨跑", "评审", "整理"]);
+  });
+
   it("weekly rules generate only chosen weekdays; reschedule and skip affect one instance", () => {
     const { engine } = makeEngine(); // 2026-09-07 is a Monday
     const { series, tasks } = engine.createSeries({ title: "健身", rule: { kind: "weekly", weekdays: [1, 3] } });

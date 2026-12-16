@@ -30,7 +30,15 @@ pub async fn run(
     job: HANDLE,
     port: u16,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let socket = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
+    // The chosen port can be taken by another program or fall inside a range Windows reserves
+    // (Hyper-V, WSL and Docker reserve ports in blocks). Rather than exit and stay offline after
+    // the task's three restarts, take any free port: the runtime writes the address it really
+    // listens on to connection.json, which is where every client looks.
+    let socket = match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
+        Ok(socket) => socket,
+        Err(_) if port != 0 => std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?,
+        Err(error) => return Err(error.into()),
+    };
     socket.set_nonblocking(true)?;
     let listener = TcpListener::from_std(socket)?;
     command

@@ -8,28 +8,28 @@
 }
 .updates-overview {
   padding: 16px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   background: var(--frost);
 }
 .updates-overview span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .updates h2 {
   margin: 2px 0 5px;
-  font-size: 20px;
+  font-size: var(--fs-2xl);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 .updates h3 {
   margin: 16px 0 4px;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .updates button {
   margin-top: 12px;
   padding: 7px 14px;
   font-weight: 600;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   background: var(--frost);
 }
 .updates-overview button {

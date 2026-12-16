@@ -185,7 +185,7 @@ impl Layout<'_, '_> {
             Mode::Receipt => self.receipt(frame),
             Mode::Celebration | Mode::Error => {
                 let title = if frame.mode == Mode::Celebration {
-                    self.label("今日已全部完成", "All done today")
+                    self.label("今天已全部完成", "All done today")
                 } else {
                     self.label("操作失败，请重试", "Failed. Try again.")
                 };
@@ -312,7 +312,7 @@ impl Layout<'_, '_> {
         let status = match receipt.minutes {
             Some(minutes) if self.scene.english => format!("Snoozed · {minutes} min"),
             Some(minutes) => format!("已延后 {minutes} 分钟"),
-            None if receipt.cleared => self.label("今日已全部完成", "All done today").to_owned(),
+            None if receipt.cleared => self.label("今天已全部完成", "All done today").to_owned(),
             None => self.label("已完成", "Done").to_owned(),
         };
         self.text([55, 11, 286, 39], &status, 15, Face::Title, WHITE, DT_LEFT);
@@ -329,7 +329,7 @@ impl Layout<'_, '_> {
             self.canvas.opacity = frame.opacity * (1. - 2. * frame.title_opacity).clamp(0., 1.);
             self.text(
                 [55, 39, 286, 72],
-                self.label("今日剩余", "Left today"),
+                self.label("今天剩余", "Left today"),
                 14,
                 Face::Text,
                 MUTED,
@@ -359,8 +359,8 @@ impl Layout<'_, '_> {
             None if data.quiet => self.label("勿扰中", "Quiet mode"),
             None if data.privacy => self.label("隐私模式", "Private"),
             None if data.tasks.is_empty() => "TodoCue",
-            None if frame.overdue => self.label("今日待办 · 有逾期", "Today · Overdue"),
-            None => self.label("今日待办", "Today"),
+            None if frame.overdue => self.label("今天待办 · 有逾期", "Today · Overdue"),
+            None => self.label("今天待办", "Today"),
         };
         let end = if frame.countdown.is_some() { 250 } else { 292 };
         self.text([54, 7, end, 57], title, 17, Face::Title, WHITE, DT_LEFT);
@@ -504,14 +504,14 @@ impl Layout<'_, '_> {
             if button.option == OptionButton::Alert(Alert::At) && selected {
                 // The actual date and time are in the native edit field.
                 self.canvas
-                    .line([190., 165., 337., 165.], 1., 0x83c2ff, 0.86);
+                    .line([190., 165., 337., 165.], 1., 0xffa47a, 0.86);
                 continue;
             }
             let over = hover == Some(&Action::Option(button.option));
             let color = if selected {
                 self.canvas
-                    .tint(button.area, 0x4286fa, if over { 0.47 } else { 0.34 });
-                0xcbe6ff
+                    .tint(button.area, 0xf26a2e, if over { 0.62 } else { 0.5 });
+                WHITE
             } else {
                 self.canvas
                     .highlight(button.area, if over { 0.135 } else { 0.052 });
@@ -541,7 +541,7 @@ impl Layout<'_, '_> {
             }
             Some(Problem::Unavailable) => self.label("时间信息暂不可用", "Time unavailable"),
             None => match draft.alert {
-                Alert::Off => self.label("添加到今日 · 不提醒", "Today · No reminder"),
+                Alert::Off => self.label("添加到今天 · 不提醒", "Today · No reminder"),
                 Alert::Ten => self.label("10 分钟后提醒", "Remind in 10 minutes"),
                 Alert::Hour => self.label("1 小时后提醒", "Remind in 1 hour"),
                 Alert::Morning => self.label("明天 09:00 提醒", "Remind tomorrow at 09:00"),
@@ -554,7 +554,7 @@ impl Layout<'_, '_> {
             13,
             Face::Text,
             if draft.problem.is_some() {
-                0xffaf98
+                0xff7a70
             } else {
                 MUTED
             },
@@ -562,7 +562,7 @@ impl Layout<'_, '_> {
         );
         self.canvas.tint(
             quick::SAVE,
-            0x2777ed,
+            0xf26a2e,
             if hover == Some(&Action::Submit) {
                 1.0
             } else {
@@ -596,7 +596,7 @@ impl Layout<'_, '_> {
             [320., middle + 2., 325., middle - 3.],
             [320., middle + 2., 325., middle + 7.],
         ] {
-            self.canvas.line(segment, 1.65, 0xc6e9ff, 1.);
+            self.canvas.line(segment, 1.65, 0xffe2d2, 1.);
         }
     }
 

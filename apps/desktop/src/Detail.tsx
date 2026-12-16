@@ -3,10 +3,10 @@ import { useIsPresent } from "motion/react";
 import type { Reminder, Series, Task } from "@todocue/shared";
 import { client } from "./bridge.js";
 import { Icon, type IconName } from "./icons.js";
-import { dayLabel, rescheduleUndo, ruleLabel, shiftDate, taskOverdue } from "./dates.js";
+import { dateOf, dayLabel, rescheduleUndo, ruleLabel, shiftDate, taskOverdue, zoneLabel } from "./dates.js";
 import { RescheduleDialog } from "./RescheduleDialog.js";
 import { SnoozeDialog } from "./SnoozeDialog.js";
-import { currentReminder, snoozeLabel } from "./snooze.js";
+import { currentReminder } from "./snooze.js";
 import { describeError, isVersionConflict } from "./errors.js";
 import type { NotifyInput } from "./toast.js";
 import { taskCommands } from "./taskCommands.js";
@@ -73,8 +73,9 @@ export function Detail({
   const [viewing, setViewing] = useState<FilePreview | null>(null);
   const disabled = !online || busy || working;
   const overdue = taskOverdue(task, today);
+  // The list can say "10:00" under a "today" heading; a detail field stands alone, so it names the day.
   const instant = (value: string | null) =>
-    value ? timeLabel(value, task.timezone, language, today) : null;
+    value ? (dateOf(value, task.timezone) === today ? `${dayLabel(today, language, today)} ` : "") + timeLabel(value, task.timezone, language, today) : null;
   useEffect(() => {
     let cancelled = false;
     if (task.reminderAt)
@@ -150,7 +151,7 @@ export function Detail({
       value: instant(task.reminderAt),
       icon: "bell",
     },
-    { label: text("时区", "Timezone"), value: task.timezone, icon: "clock" },
+    { label: text("时区", "Timezone"), value: zoneLabel(task.timezone, language), icon: "globe" },
   ];
   return (
     <section className="tile frost detail-page">
@@ -277,7 +278,6 @@ export function Detail({
               missed: text("错过的提醒已合并提示", "Missed reminder summarized"),
               cancelled: text("提醒已取消", "Reminder cancelled"),
             }[reminder.status]}
-            {reminder.status === "pending" && ` · ${snoozeLabel(reminder.fireAt, task.timezone)}`}
             {reminder.lastError && ` · ${reminder.lastError}`}
           </p>
         )}
@@ -384,7 +384,7 @@ export function Detail({
               () => taskCommands.snooze(snoozing, until),
               false,
               ({ task: updated }: { task: Task }) => onNotify({
-                message: `${text("提醒已延后至", "Snoozed until")} ${snoozeLabel(updated.reminderAt!, updated.timezone)}`,
+                message: `${text("提醒已延后至", "Snoozed until")} ${instant(updated.reminderAt)}`,
               }),
             );
           }} />

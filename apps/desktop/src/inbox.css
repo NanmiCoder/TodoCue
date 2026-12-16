@@ -2,7 +2,7 @@
   min-width: 0;
   gap: 9px;
   padding: 10px 14px 22px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.45;
   overflow-wrap: anywhere;
   color: var(--text);
@@ -37,7 +37,7 @@
   min-height: 30px;
   max-width: 100%;
   border: 1px solid var(--rim);
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: var(--frost);
   padding: 5px 9px;
 }
@@ -105,7 +105,7 @@
   min-inline-size: 0;
   margin: 0;
   padding: 8px;
-  border-radius: 12px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rim);
   background: var(--frost);
 }
@@ -143,7 +143,7 @@
 }
 
 .inbox-list strong {
-  font-size: 13px;
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 

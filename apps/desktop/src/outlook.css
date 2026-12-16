@@ -15,7 +15,7 @@
 .outlook-file span,
 .outlook-actions span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .outlook-calendar button,
 .outlook-switch,
@@ -32,7 +32,7 @@
   justify-content: center;
   flex-shrink: 0;
   padding: 7px 10px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   font-weight: 550;
 }
 .outlook-switch,
@@ -43,7 +43,7 @@
 .outlook-switch {
   padding: 3px;
   gap: 3px;
-  border-radius: 13px;
+  border-radius: var(--r-md);
 }
 .outlook-switch button {
   flex: 1;
@@ -60,7 +60,7 @@
 .outlook-warning {
   border-inline-start: 3px solid var(--orange);
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .outlook-actions {
   flex-wrap: wrap;

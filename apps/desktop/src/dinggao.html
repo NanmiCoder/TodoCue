@@ -9,14 +9,14 @@
     @font-face { font-family: Inter; src: url(data:font/woff2;base64,%%INTER%%) format("woff2"); font-weight: 100 900; }
     @font-face { font-family: "JetBrains Mono"; src: url(data:font/woff2;base64,%%MONO%%) format("woff2"); font-weight: 100 800; }
     :root {
-      --paper: #fff; --ink: #050608; --muted: #626974; --rule: #0506081a; --soft: #f8f9fb; --blue: #2465ea;
+      --paper: #fff; --ink: #050608; --muted: #626974; --rule: #0506081a; --soft: #f8f9fb; --accent: #f26a2e;
       --mono: "JetBrains Mono", Consolas, monospace;
       --ease: cubic-bezier(.22, .94, .27, 1.09);
       font: 450 15px/1.55 Inter, "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
       color-scheme: light; background: var(--paper); color: var(--ink); font-variant-numeric: tabular-nums;
     }
     :root.dark {
-      --paper: #050608; --ink: #f8f9fb; --muted: #a5adb9; --rule: #ffffff24; --soft: #ffffff0c; --blue: #c6e9ff;
+      --paper: #050608; --ink: #f8f9fb; --muted: #a5adb9; --rule: #ffffff24; --soft: #ffffff0c; --accent: #ff8f6b;
       color-scheme: dark;
     }
     * { box-sizing: border-box; }
@@ -25,7 +25,7 @@
     button, input { appearance: none; font: inherit; color: inherit; background: none; padding: 0; border: 0; }
     button { cursor: pointer; border-radius: 9px; transition: background .16s ease, color .16s ease, transform .24s var(--ease); }
     button:active { transform: scale(.96); }
-    button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     button:disabled { opacity: .33; cursor: default; }
     input { min-width: 0; outline: 0; flex: 1; }
     input::placeholder { color: var(--muted); }
@@ -65,10 +65,10 @@
     #alert { color: var(--muted); font-size: 13px; }
     #dock {
       position: fixed; z-index: 1; overflow: hidden; background: #050608; color: #f8f9fb; user-select: none;
-      --muted: #a5adb9; --ink: #f8f9fb; --soft: #ffffff14; --rule: #ffffff20; --blue: #c6e9ff;
+      --muted: #a5adb9; --ink: #f8f9fb; --soft: #ffffff14; --rule: #ffffff20; --accent: #ff8f6b;
       --width: 64px; --height: 32px; --radius: 32px;
       width: min(var(--width), 100% - 16px); height: min(var(--height), 100% - 16px); border-radius: var(--radius);
-      box-shadow: 0 6px 18px -4px #0506084d, 0 3px 8px -2px #2465ea18;
+      box-shadow: 0 6px 18px -4px #0506084d, 0 3px 8px -2px #f26a2e18;
       transition: width .32s var(--ease), height .36s var(--ease), border-radius .26s var(--ease), left .32s var(--ease), top .32s var(--ease);
     }
     #dock::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff22; }
@@ -98,7 +98,7 @@
     .label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
     #quick { overflow: auto; width: 100%; padding: 0 19px 10px; font-size: 13px; }
     #quick > div { display: flex; align-items: center; gap: 5px; }
-    #quick input { user-select: text; caret-color: var(--blue); }
+    #quick input { user-select: text; caret-color: var(--accent); }
     #quickTitle { font-size: 16px; }
     #quick .heading { height: 52px; gap: 10px; margin-bottom: 8px; border-bottom: 1px solid var(--rule); }
     #quick .heading::before {
@@ -139,16 +139,16 @@
 <body>
   <aside id="dock" style="left:calc(50% - 32px); top:8px" aria-label="悬浮清单">
     <button type="button" id="handle" aria-controls="mini" aria-expanded="false">
-      <span id="handleText">今日待办</span>
-      <span class="meter" id="dockMeter" aria-hidden="true"><canvas></canvas><canvas></canvas></span>
+      <span id="handleText">今天待办</span>
+      <span class="meter" id="dockMeter" aria-hidden="true"><canvas></canvas></span>
     </button>
     <div id="mini"></div>
     <div class="base">
       <button id="quickAdd">＋ 添加待办</button><button id="open">打开面板 ↗</button>
     </div>
-    <div id="quick" role="group" aria-label="添加今日待办" hidden>
+    <div id="quick" role="group" aria-label="添加今天待办" hidden>
       <div class="heading">
-        <input id="quickTitle" aria-label="浮条新待办" autocomplete="off" placeholder="添加今日待办" maxlength="500">
+        <input id="quickTitle" aria-label="浮条新待办" autocomplete="off" placeholder="添加今天待办" maxlength="500">
         <button id="quickCancel" aria-label="取消添加" title="取消添加 · Esc">×</button>
       </div>
       <div class="choices" role="group" aria-label="优先级">
@@ -180,7 +180,7 @@
     </header>
     <div class="summary">
       <div><h1><time id="date"></time><span id="weekday"></span></h1><p id="stats" aria-live="polite"></p></div>
-      <div class="meter" id="day" role="img"><canvas></canvas><canvas></canvas></div>
+      <div class="meter" id="day" role="img"><canvas></canvas></div>
     </div>
     <nav aria-label="筛选任务"><button data-view="all" aria-pressed="true">全部</button><button data-view="open" aria-pressed="false">待办</button><button data-view="done" aria-pressed="false">已完成</button></nav>
     <form><input aria-label="新待办" id="new" autocomplete="off" placeholder="添加待办…" maxlength="500" required><button class="icon" id="submit" aria-label="添加" title="添加" disabled></button></form>
@@ -256,13 +256,13 @@
       if (shapes[kind]) brush.stroke(new Path2D(shapes[kind]));
       button.replaceChildren(canvas);
     }
-    const attach = (selector, state, pointerHost) => {
+    const attach = (selector, state) => {
       const host = select(selector);
-      return mountInstrument(host, host.children[0], host.children[1], state, pointerHost);
+      return mountInstrument(host, host.querySelector("canvas"), state);
     };
     const gauge = attach("#day", { ...gaugeValue(0, 0, 0), dark });
     const capsuleState = { dock: true, fraction: null, readout: "00", dark: true, vertical: false };
-    const capsule = attach("#dockMeter", capsuleState, handle);
+    const capsule = attach("#dockMeter", capsuleState);
     let expanded = false;
     let drag = null;
     let released = null;
@@ -430,7 +430,7 @@
       const hint = select("#quickHint");
       hint.classList.toggle("error", Boolean(message));
       hint.textContent = message || {
-        off: "添加到今日 · 不提醒", ten: "10 分钟后提醒", hour: "1 小时后提醒",
+        off: "添加到今天 · 不提醒", ten: "10 分钟后提醒", hour: "1 小时后提醒",
         morning: "明早 9 点提醒", at: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }[alertMode];
       hint.title = hint.textContent;
@@ -637,7 +637,7 @@
       const progress = gaugeValue(count, completed, tasks.length);
       select("#stats").textContent = `${count} 件待办　/　已完成 ${completed} 件`;
       select("#day").setAttribute("aria-label", tasks.length ? `完成进度 ${progress.readout}` : "今天没有任务");
-      gauge.update({ ...progress, dark });
+      gauge.update({ ...progress, caption: tasks.length ? `${completed}/${tasks.length}` : undefined, dark });
       handle.setAttribute("aria-label", `${count} 件待办，展开或收起悬浮清单`);
       capsuleState.readout = count > 99 ? "99+" : String(count).padStart(2, "0");
       capsule.update(capsuleState);

@@ -494,9 +494,10 @@ fn the_final_minute_circles_the_lens_clockwise_on_all_edges_even_outside_today()
                     let angle = (octant as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
                     let col = ((x + radius * angle.sin()) * scale as f32) as usize;
                     let row = ((y - radius * angle.cos()) * scale as f32) as usize;
-                    let blue = canvas.pixels[row * width as usize + col] & 255;
+                    // The lit arc is signal orange; the unlit track is a dark warm grey.
+                    let red = (canvas.pixels[row * width as usize + col] >> 16) & 255;
                     assert_eq!(
-                        blue > 145,
+                        red > 145,
                         octant < quarter,
                         "{side:?} {scale} {quarter} {octant}"
                     );

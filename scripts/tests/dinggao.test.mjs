@@ -8,8 +8,9 @@ test("Dinggao ships its renderer, both licensed fonts and controls offline", () 
   assert.equal(html.match(/data:font\/woff2;base64,d09GMg/g)?.length, 2);
   assert.equal(html.match(/SIL OPEN FONT LICENSE Version 1\.1/gi)?.length, 2);
   assert.match(html, /default-src 'none'/);
-  assert.match(html, /refract\(incident/);
-  assert.match(html, /getContext\("webgl2"/);
+  // The dial is a flat 2D drawing now; no WebGL context or refraction shader ships.
+  assert.match(html, /function mountInstrument\(host\s*,\s*canvas\s*,\s*initial\s*\)/);
+  assert.doesNotMatch(html, /webgl/i);
   assert.match(html, /getContext\("2d"/);
   const script = html.match(/<script type="module">([\s\S]+?)<\/script>/)?.[1];
   assert.ok(script);

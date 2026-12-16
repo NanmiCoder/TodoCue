@@ -23,7 +23,7 @@ import { afterTaskDeleted, removeTolerantly } from "./deletion.js";
 import { latestTask as latestOf } from "./taskLookup.js";
 import { returnFocusTarget } from "./menuModel.js";
 import { useToasts } from "./useToasts.js";
-import { NotFoundPage, NotificationStrip } from "./states.js";
+import { NotFoundPage, NotificationBadge } from "./states.js";
 import { useNotificationHealth } from "./useNotificationHealth.js";
 import { isTool, PageBoundary, Toolbox } from "./Toolbox.js";
 import { needsPanelFocus, panelVisibility, watchPanelBlur, type PanelRoute as Route } from "./panelVisibility.js";
@@ -429,6 +429,7 @@ export function Panel() {
       else await taskCommands.undoReschedule(action);
     });
   }
+  const next = board?.next.next?.task;
   const { groups, count, visibleCount } = panelGroups({
     board,
     view,
@@ -436,9 +437,10 @@ export function Panel() {
     t,
     language: settings.language,
     drag: taskDrag.drag,
+    // The "next" card already is that task's row; listing it again below read as a duplicate.
+    exclude: platform !== "windows" && view === "today" ? next?.id : undefined,
   });
   const completed = board?.today.completed.length ?? 0;
-  const next = board?.next.next?.task;
   const windowsHome = platform === "windows" && route === "list";
   const smartQuick = windowsHome && !!quick.trim() && isSmartCapture(quick);
   const showNext = view === "today" && next && (platform !== "windows" || !board?.today.items.some(item => item.task.id === next.id));
@@ -664,7 +666,10 @@ export function Panel() {
         count={count}
         completed={completed}
         pinned={panelPinned}
-        onTogglePin={() => setPanelPinned((value) => !value)}
+        notice={!windowsHome && route === "list" && health.banner ? (
+          <NotificationBadge banner={health.banner} busy={health.busy} reduced={!!reduced}
+            language={settings.language} placement="down" onAction={(type) => void health.run(type)} />
+        ) : null}
         menuOpen={menuOpen}
         onToggleMenu={() => setMenuOpen((value) => !value)}
         editingPeriodic={!!periodicDraft.original}
@@ -677,16 +682,18 @@ export function Panel() {
         }}
         onBack={back}
         onNavigate={navigate}
-        onOpenCalendar={() => {
-          setQuickDate(board?.context.today);
-          navigate("calendar");
-        }}
         onError={setError}
       />
       {menuOpen && (
         <PanelHeaderMenu
           language={settings.language}
           online={connection.online}
+          pinned={panelPinned}
+          onTogglePin={() => setPanelPinned((value) => !value)}
+          onOpenCalendar={() => {
+            setQuickDate(board?.context.today);
+            navigate("calendar");
+          }}
           onClose={() => setMenuOpen(false)}
           onNewTask={() => edit()}
           onNewPeriodic={() => editPeriodic()}
@@ -747,18 +754,6 @@ export function Panel() {
                         {t("savingMove")}
                       </div>
                     )}
-                    <AnimatePresence initial={false}>
-                      {health.banner && (
-                        <NotificationStrip
-                          key="notification-strip"
-                          banner={health.banner}
-                          busy={health.busy}
-                          reduced={!!reduced}
-                          language={settings.language}
-                          onAction={(type) => void health.run(type)}
-                        />
-                      )}
-                    </AnimatePresence>
                     <PanelNext
                       next={next}
                       show={!!showNext}
@@ -813,6 +808,10 @@ export function Panel() {
                     <button type="button" onClick={() => navigate("reminders")}>
                       <Icon name="bell" size={16} />{t("remindersCenter")}
                     </button>
+                    {health.banner && (
+                      <NotificationBadge banner={health.banner} busy={health.busy} reduced={!!reduced}
+                        language={settings.language} placement="up" onAction={(type) => void health.run(type)} />
+                    )}
                   </footer>
                 )}
               </>

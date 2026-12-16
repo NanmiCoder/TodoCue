@@ -228,6 +228,11 @@ export async function revealTask(id: string, mode?: RevealMode) {
   else window.dispatchEvent(new CustomEvent("todocue:reveal", { detail: id }));
 }
 
+/** "mica" when the Windows panel has the system backdrop behind it (the shell may then be see-through). */
+export async function panelBackdrop(): Promise<"mica" | "none"> {
+  return native && platform === "windows" ? invoke<"mica" | "none">("panel_backdrop").catch(() => "none" as const) : "none";
+}
+
 export async function canShowNotch() {
   return native ? invoke<boolean>("notch_available") : true;
 }

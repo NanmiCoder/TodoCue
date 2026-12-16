@@ -41,27 +41,36 @@ export interface TaskMenuContext {
   commands: TaskMenuCommands;
 }
 
-/** Wording follows the native client's catalog (`Translations.swift`). */
+/**
+ * Wording follows the native client's catalog (`Translations.swift`), except "cancel": a bare
+ * "取消 / Cancel" read as "close this menu", so it says what it does to the task.
+ */
 const labels = {
   complete: ["完成", "Done"],
   snooze: ["稍后提醒 10 分钟", "Snooze for 10 minutes"],
   tomorrow: ["改期到明天", "Move to tomorrow"],
   edit: ["编辑…", "Edit…"],
-  cancel: ["取消", "Cancel"],
+  cancel: ["不做了", "Won't do"],
   skip: ["跳过本次", "Skip this occurrence"],
   reopen: ["重新打开", "Reopen"],
   delete: ["删除…", "Delete…"],
   saveAs: ["另存为…", "Save as…"],
 } as const;
 export type MenuLabel = keyof typeof labels;
+/** One key per item, the same in both languages (the menu shows it on the right). */
+const accessKeys: Partial<Record<MenuLabel, string>> = {
+  complete: "D", snooze: "S", tomorrow: "T", edit: "E", cancel: "W", skip: "K", reopen: "R", delete: "Delete",
+};
 export function menuLabel(key: MenuLabel, language: string) {
   return labels[key][language === "en" ? 1 : 0];
 }
 
 /**
  * The row menu, mirroring the native `TaskContextMenu`: an open task can be completed, snoozed,
- * moved to tomorrow, edited, cancelled (and, as a series instance, skipped); any other task can be
- * reopened or edited; every task can be deleted. All items are disabled while offline.
+ * moved to tomorrow, edited, dropped ("won't do") and, as a series instance, skipped; any other task
+ * can be reopened or edited; every task can be deleted. Only deleting is styled as destructive:
+ * dropping a task keeps it (it can be reopened). Each item has a one-key accelerator, shown on the
+ * right, that picks it while the menu is open. All items are disabled while offline.
  */
 export function taskMenuItems(task: Task, ctx: TaskMenuContext): MenuItem[] {
   const disabled = !ctx.online || !!ctx.busy;
@@ -73,7 +82,13 @@ export function taskMenuItems(task: Task, ctx: TaskMenuContext): MenuItem[] {
     icon: Extract<MenuItem, { kind: "item" }>["icon"],
     run: (task: Task) => void,
     danger = false,
-  ): MenuItem => ({ kind: "item", id, label: at(key), icon, danger, disabled, onSelect: () => run(task) });
+  ): MenuItem => {
+    const accessKey = accessKeys[key];
+    return {
+      kind: "item", id, label: at(key), icon, danger, disabled, onSelect: () => run(task),
+      ...(accessKey ? { accessKey, shortcut: accessKey === "Delete" ? "Del" : accessKey } : {}),
+    };
+  };
   const separator: MenuItem = { kind: "separator" };
   const remove = item("delete", "delete", "trash", commands.requestDelete, true);
   if (task.status === "todo") {
@@ -83,7 +98,7 @@ export function taskMenuItems(task: Task, ctx: TaskMenuContext): MenuItem[] {
       item("tomorrow", "tomorrow", "tomorrow", commands.tomorrow),
       item("edit", "edit", "edit", commands.edit),
       separator,
-      item("cancel", "cancel", "close", commands.cancel, true),
+      item("cancel", "cancel", "close", commands.cancel),
       ...(task.seriesId ? [item("skip", "skip", "skip", commands.skip)] : []),
       separator,
       remove,

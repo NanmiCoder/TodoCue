@@ -8,7 +8,7 @@ import { testResultLabel } from "../src/notification.js";
 // is a change to what people read: make it on purpose, in both columns.
 
 const text: [TextKey, string, string][] = [
-  ["today", "今日", "Today"],
+  ["today", "今天", "Today"],
   ["upcoming", "即将到来", "Upcoming"],
   ["all", "全部", "All"],
   ["next", "下一步", "Next up"],
@@ -23,7 +23,7 @@ const text: [TextKey, string, string][] = [
   ["empty", "今天的安排，都在这里。", "A little cue. A clearer day."],
   ["noTasks", "暂无任务", "No tasks here"],
   ["overdue", "逾期", "Overdue"],
-  ["must", "今日截止", "Due today"],
+  ["must", "今天截止", "Due today"],
   ["scheduled", "已安排", "Scheduled"],
   ["title", "标题", "Title"],
   ["notes", "备注", "Notes"],
@@ -61,7 +61,7 @@ const text: [TextKey, string, string][] = [
   ["repeatingCreated", "已创建重复任务", "Repeating task created"],
   ["addATask", "新增待办", "Add a task"],
   ["quickPlaceholderWindows", "添加待办，如「明天 9 点开会」", "Add a task, try “Call at 3pm”"],
-  ["quickPlaceholderToday", "添加到今天…", "Add to today…"],
+  ["quickPlaceholderToday", "添加到今天，回车创建", "Add to today, Enter to create"],
   ["quickAdd", "快速添加待办", "Quick add"],
   ["resizeWidth", "面板宽度", "Resize panel width"],
   ["resizeHeight", "面板高度", "Resize panel height"],
@@ -99,7 +99,7 @@ const text: [TextKey, string, string][] = [
   ["searchHint", "清除搜索后可拖动调整顺序", "Clear the search to reorder by dragging"],
   ["connectFirst", "连接后，任务会显示在这里", "Tasks show up here once connected"],
   ["manualOrder", "手动排序 · 恢复自动排序", "Manual order · restore automatic"],
-  ["completedToday", "今日已完成", "Completed today"],
+  ["completedToday", "今天已完成", "Completed today"],
   ["remindersCenter", "提醒中心", "Reminders"],
   ["notchSnoozed", "将在 10 分钟后提醒", "Reminder set for 10 minutes from now"],
   ["rescheduledTomorrow", "已改期到明天", "Rescheduled to tomorrow"],
@@ -156,12 +156,12 @@ const phrased: [TemplateKey, unknown[], string, string][] = [
   ["quickAddTo", ["Fri"], "添加到 Fri…", "Add to Fri…"],
   ["pastDeadlineBody", ["Plan","Fri"], "将「Plan」改期到 Fri，会晚于原截止时间。截止日期和提醒时间将保持原值。", "Moving “Plan” to Fri lands after its deadline. The deadline and reminder keep their values."],
   ["restoreOrderIn", ["Work"], "Work恢复自动排序", "Restore automatic order in Work"],
-  ["toggleCompletedToday", [true], "收起今日已完成", "Collapse completed today"],
+  ["toggleCompletedToday", [true], "收起今天已完成", "Collapse completed today"],
   ["cueReminder", ["Plan"], "TodoCue 提醒：Plan", "TodoCue reminder: Plan"],
-  ["bandWaiting", [2,5], "2 项提醒等你处理，今日剩余 5 项，悬停或点击展开", "2 reminders waiting, 5 left today. Hover or click to open."],
-  ["bandRemaining", [5], "今日剩余 5 项，打开快览", "5 left today. Open quick look."],
+  ["bandWaiting", [2,5], "2 项提醒等你处理，今天剩余 5 项，悬停或点击展开", "2 reminders waiting, 5 left today. Hover or click to open."],
+  ["bandRemaining", [5], "今天剩余 5 项，打开快览", "5 left today. Open quick look."],
   ["leftCount", [4], "还剩 4 件", "4 left"],
-  ["seeAllTasks", [3], "还有 3 项，查看全部", "See all tasks"],
+  ["moreTasks", [3], "还有 3 项未显示", "3 more not shown"],
   ["stackWaiting", [2], "2 件在等你", "2 waiting for you"],
   ["deferredNew", [1], "+1 条新提醒", "+1 new"],
   ["moreRemindersLabel", [3], "还有 3 件提醒，在快览里查看", "3 more reminders, see them in the quick look"],
@@ -207,13 +207,13 @@ describe("the copy table", () => {
 
   it("reads Chinese for anything that is not English", () => {
     for (const language of ["zh-CN", "zh", "", "fr"]) {
-      expect(translate(language)("today")).toBe("今日");
+      expect(translate(language)("today")).toBe("今天");
       expect(phrases(language).leftCount(2)).toBe("还剩 2 件");
     }
     expect(phrases("en").estimateHours(1, 0)).toBe("1h");
     expect(phrases("zh-CN").estimateHours(1, 0)).toBe("1 小时");
     expect(phrases("en").toggleCompletedToday(false)).toBe("Expand completed today");
-    expect(phrases("zh-CN").toggleCompletedToday(false)).toBe("展开今日已完成");
+    expect(phrases("zh-CN").toggleCompletedToday(false)).toBe("展开今天已完成");
   });
 
   it("is what the migrated helpers still return", () => {

@@ -22,7 +22,7 @@ const tools = {
   reminders: ["bell", "提醒中心", "Reminders", "错过 延后 snooze overdue"],
   inbox: ["folder", "暂存箱", "Inbox", "未安排 unplanned"],
   focus: ["clock", "专注计时", "Focus timer", "番茄钟 工时 estimate"],
-  planner: ["tomorrow", "今日规划与日报", "Plan & review", "推荐 工作量 总结 report workload"],
+  planner: ["tomorrow", "今天的规划与日报", "Plan & review", "推荐 工作量 总结 report workload"],
   batch: ["priority", "批量处理", "Batch actions", "改期 完成 项目 优先级 reschedule"],
   checklists: ["check", "模板与子任务", "Templates & subtasks", "清单 checklist"],
   workflow: ["paperclip", "工作流与上下文", "Workflow & context", "链接 等待 Git PR AI"],

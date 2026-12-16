@@ -272,12 +272,10 @@ export function NotchQuickLook({
       )}
       {(board?.today.items.length ?? 0) >
         rows.length + (next ? 1 : 0) && (
-        <button
-          className="text-button notch-more"
-          onClick={onOpenPanel}
-        >
-          {p.seeAllTasks((board?.today.items.length ?? 0) - rows.length - (next ? 1 : 0))}
-        </button>
+        // A count, not a second "view all": the button under the field already opens the panel.
+        <p className="notch-more">
+          {p.moreTasks((board?.today.items.length ?? 0) - rows.length - (next ? 1 : 0))}
+        </p>
       )}
       {quickAdd}
     </>

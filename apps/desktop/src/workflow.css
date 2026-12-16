@@ -6,7 +6,7 @@
   overflow: auto;
   padding: 12px 15px 24px;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -36,7 +36,7 @@
 }
 .workflow h3 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-md);
   font-weight: 650;
 }
 .workflow .wf-row,
@@ -56,15 +56,15 @@
 .workflow small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .workflow :is(input:not([type=checkbox]), select, textarea, button, pre) {
   min-width: 0;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--text) 6%, transparent);
   padding: 6px 8px;
   min-height: 29px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .workflow select {
   flex: 1;
@@ -107,7 +107,7 @@
   top: 0;
   z-index: 1;
   margin-top: 8px;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   background: var(--graphite);
   color: white;
   padding: 5px 9px;

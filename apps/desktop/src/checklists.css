@@ -8,7 +8,7 @@
 }
 .checklists .checklist-field {
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 .checklists .checklist-section h3 {
@@ -16,7 +16,7 @@
 }
 .checklists :is(p, [role="alert"]) {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -28,9 +28,9 @@
 .checklists :is(input[type="text"], textarea, select) {
   width: 100%;
   padding: 7px 8px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rim);
-  font-size: 13px;
+  font-size: var(--fs-md);
   font-weight: 400;
   line-height: 1.5;
   text-overflow: ellipsis;

@@ -178,6 +178,11 @@ function ContextMenuSurface({ menu, onDismiss, onExtent }: {
       else if (event.key === "Home") { swallow(); setActive(edgeEnabled(items, "first")); }
       else if (event.key === "End") { swallow(); setActive(edgeEnabled(items, "last")); }
       else if ((event.key === "Enter" || event.key === " ") && index >= 0) { swallow(); select(index); }
+      else if (!event.metaKey && !event.ctrlKey && !event.altKey
+        && items.some(item => item.kind === "item" && item.accessKey?.toLowerCase() === event.key.toLowerCase())) {
+        swallow();
+        select(items.findIndex(item => item.kind === "item" && item.accessKey?.toLowerCase() === event.key.toLowerCase()));
+      }
       else if (event.key === "Tab" || event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         if (event.key !== "Tab") swallow();
         dismiss.current(false);

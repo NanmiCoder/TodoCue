@@ -255,7 +255,7 @@ export function PanelTaskList({
               {group.label && (
                 <h3
                   data-drop-group={group.key}
-                  data-before-id={group.tasks[0]?.id ?? ""}
+                  data-before-id={group.headId ?? group.tasks[0]?.id ?? ""}
                 >
                   {group.label}
                   <span>{group.tasks.length}</span>
@@ -305,7 +305,7 @@ export function PanelTaskList({
                       drag?.task.id === task.id
                     }
                     showProject={view !== "all"}
-                    compactToday={windowsHome && view === "today"}
+                    compactToday={view === "today"}
                     today={board?.context.today}
                     onDrag={(task, event) =>
                       onDrag(task, group.key, event)

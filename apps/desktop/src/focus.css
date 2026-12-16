@@ -13,7 +13,7 @@
   flex-shrink: 0;
 }
 .focus-face {
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   padding: 16px 18px;
   container-type: inline-size;
 }
@@ -29,7 +29,7 @@
 .focus-state {
   color: #cacdd2;
   font-weight: 600;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .focus-dial {
   justify-content: space-between;
@@ -81,13 +81,13 @@
 .focus-pane .pill {
   margin: 0;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   min-height: 36px;
 }
 .focus-setup label {
   display: grid;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   min-width: 0;
 }
@@ -96,7 +96,7 @@
 .focus-presets {
   width: 100%;
   min-width: 0;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   padding: 8px;
   background: color-mix(in srgb, var(--text) 7%, transparent);
 }
@@ -125,7 +125,7 @@
   gap: 3px;
 }
 .focus-presets button {
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   min-height: 32px;
   font-weight: 600;
 }
@@ -143,24 +143,24 @@
   display: grid;
   gap: 9px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .focus-stats strong {
   display: block;
   margin-top: 3px;
   color: var(--text);
   font-variant-numeric: tabular-nums;
-  font-size: 17px;
+  font-size: var(--fs-xl);
 }
 .focus-stats p {
   grid-column: 1 / -1;
   border-top: 1px solid var(--rim);
   padding-top: 8px;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .focus-pane [role=alert] {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   overflow-wrap: anywhere;
   border-left: 2px solid var(--orange);
   padding-left: 8px;

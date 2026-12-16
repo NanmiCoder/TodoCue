@@ -58,20 +58,62 @@ export function repoHelperCandidate(): string | null {
   }
 }
 
+/**
+ * The runtime that connection.json names, if it answers and accepts this data directory's token.
+ * Health alone is not enough: when a Windows host had to move off a taken port, the old address in
+ * connection.json can belong to another data directory's runtime, and taking that for our own
+ * would stop this one from ever starting.
+ */
 export async function isRuntimeAlive(paths: RuntimePaths): Promise<ConnectionInfo | null> {
   const info = readJsonFile<ConnectionInfo & { windowsHostPid?: number }>(paths.connection);
   if (!info) return null;
   try {
-    const res = await fetch(`${info.baseUrl}/v1/health`, { signal: AbortSignal.timeout(info.windowsHostPid ? 10_000 : 1500) });
+    const signal = AbortSignal.timeout(info.windowsHostPid ? 10_000 : 1500);
+    const res = await fetch(`${info.baseUrl}/v1/health`, { signal });
     if (!res.ok) return null;
     const body = (await res.json()) as { ok?: boolean; pid?: number };
-    return body.ok ? { ...info, pid: body.pid ?? info.pid } : null;
+    if (!body.ok) return null;
+    const ours = await fetch(`${info.baseUrl}/v1/context`, { signal, headers: { Authorization: `Bearer ${info.token}` } });
+    await ours.body?.cancel();
+    return ours.ok ? { ...info, pid: body.pid ?? info.pid } : null;
   } catch {
     return null;
   }
 }
 
+/**
+ * A start that fails (database locked or damaged, port taken, no permission) used to leave its
+ * reason only in a log: the app just said it could not connect. The reason is kept here until the
+ * next successful start, and the desktop app shows it.
+ */
+export function recordStartupError(paths: RuntimePaths, error: unknown): void {
+  const code = (error as { code?: unknown })?.code;
+  try {
+    fs.mkdirSync(paths.logs, { recursive: true });
+    fs.writeFileSync(paths.startupError, JSON.stringify({
+      at: new Date().toISOString(),
+      code: typeof code === "string" ? code : null,
+      message: error instanceof Error ? error.message : String(error),
+    }), { mode: 0o600 });
+  } catch {
+    /* The log directory itself may be what is broken. */
+  }
+}
+
+export function clearStartupError(paths: RuntimePaths): void {
+  fs.rmSync(paths.startupError, { force: true });
+}
+
 export async function startRuntime(opts: RuntimeOptions = {}): Promise<RunningRuntime> {
+  try {
+    return await startRuntimeOnce(opts);
+  } catch (error) {
+    if (!opts.memory) recordStartupError(runtimePaths(resolveHome(opts.home)), error);
+    throw error;
+  }
+}
+
+async function startRuntimeOnce(opts: RuntimeOptions): Promise<RunningRuntime> {
   const hostPort = opts.windowsHostPort;
   if (hostPort !== undefined && (process.platform !== "win32" || process.env.TODOCUE_HOST_PID !== String(process.ppid) ||
       process.env.TODOCUE_HOST_PORT !== String(hostPort) || !Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535)) {
@@ -145,6 +187,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RunningRu
     writeSecretJson(paths.connection, supervisor ? { ...info, windowsHostPid: process.ppid } : info);
     fs.writeFileSync(paths.pid, `${supervisor ? process.ppid : process.pid}\n`);
   }
+  if (!opts.memory) clearStartupError(paths);
   scheduler.start(); // also prunes idempotency records and expired Trash (Scheduler.maintain)
   logger.info(`TodoCue runtime ${RUNTIME_VERSION} listening on ${baseUrl} (pid ${process.pid}, home ${paths.home}, tz ${engine.timezone})`);
   engine.emit("runtime.started", String(process.pid));

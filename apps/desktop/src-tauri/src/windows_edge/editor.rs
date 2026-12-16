@@ -146,7 +146,7 @@ impl Editor {
             } else if english {
                 w!("Add a task for today")
             } else {
-                w!("添加今日待办")
+                w!("添加今天待办")
             };
             SendMessageW(
                 field,
