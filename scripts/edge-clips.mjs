@@ -1,16 +1,20 @@
 // Run after the Windows native_interaction_clips test with TODOCUE_EDGE_CLIPS set.
 // FFmpeg reads local, premultiplied BGRA frames. No desktop capture or live data.
-import { spawn } from "node:child_process";
+// Without FFmpeg, --gif still works: scripts/gif-encoder.mjs writes the GIF (and no WebP).
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { encodeGif } from "./gif-encoder.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source = path.resolve(process.env.TODOCUE_EDGE_CLIPS ?? path.join(root, "apps/desktop/src-tauri/target/compact-clips"));
 const destination = process.argv.slice(2).find(arg => !arg.startsWith("--"));
 const output = path.resolve(destination ?? path.join(root, "assets/readme"));
 const gif = process.argv.includes("--gif");
+const ffmpegMissing = spawnSync("ffmpeg", ["-version"], { windowsHide: true }).error !== undefined;
+if (ffmpegMissing && !gif) throw Error("FFmpeg is required for WebP output; pass --gif to write GIFs without it");
 fs.mkdirSync(output, { recursive: true });
 
 // Both native layers already contain their alpha-weighted color channels.
@@ -39,7 +43,7 @@ function paper(width, height) {
   return pixels;
 }
 
-// A small demonstration pointer and a short halo mark a click. Coordinates
+// A small demonstration pointer and a short signal-orange halo (BGRA) mark a click. Coordinates
 // come from the same input samples that the native hit tests consumed.
 const outline = [[0,0], [0,17], [4,13], [7.2,20], [10.5,18.5], [7.2,11.6], [13.6,11.6], [0,0]];
 function arrow(x, y) {
@@ -65,7 +69,7 @@ function drawPointer(buf, width, height, x, y, age, scale) {
       if (age < 320) {
         const radius = 3 + 16 * (1 - (1-age/320)**2);
         const amount = 1 - age/320;
-        blend(i, [255,196,98], amount * clamp((1.2 - Math.abs(Math.hypot(dx, dy) - radius)) * scale));
+        blend(i, [46,106,242], amount * clamp((1.2 - Math.abs(Math.hypot(dx, dy) - radius)) * scale));
       }
       if (dx < -3 || dy < -3 || dx > 17) continue;
       const d = arrow(dx,dy);
@@ -88,8 +92,9 @@ async function encode(name) {
     "-lossless","1","-compression_level","3","-loop","0", prefix+".webp"];
   if (gif) args.push("-vf", "fps=25,scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
     "-loop","0",prefix+".gif");
-  const ffmpeg = spawn("ffmpeg", args, { windowsHide:true, stdio:["pipe","ignore","inherit"] });
-  const done = once(ffmpeg, "close");
+  const ffmpeg = ffmpegMissing ? null : spawn("ffmpeg", args, { windowsHide:true, stdio:["pipe","ignore","inherit"] });
+  const done = ffmpeg && once(ffmpeg, "close");
+  const gifFrames = [];
   let lastClick = -1000, lastImage, backdrop;
   for (const [index,[id,w,h,x,y,click]] of frames.entries()) {
     const time = Math.round(index * 1000 / fps);
@@ -106,7 +111,18 @@ async function encode(name) {
     }
     const pixels = Buffer.from(backdrop);
     drawPointer(pixels, width, height, width/2+x*scale, top+y*scale, time-lastClick, scale);
-    if (!ffmpeg.stdin.write(pixels)) await once(ffmpeg.stdin,"drain");
+    if (ffmpeg) { if (!ffmpeg.stdin.write(pixels)) await once(ffmpeg.stdin,"drain"); }
+    else if (index % Math.max(1, Math.round(fps / 25)) === 0) {
+      // 25 fps, like the FFmpeg path; BGRA to RGBA.
+      const rgba = Buffer.alloc(pixels.length);
+      for (let i = 0; i < pixels.length; i += 4) { rgba[i] = pixels[i+2]; rgba[i+1] = pixels[i+1]; rgba[i+2] = pixels[i]; rgba[i+3] = 255; }
+      gifFrames.push({ width, height, rgba, delay: 4 });
+    }
+  }
+  if (!ffmpeg) {
+    fs.writeFileSync(prefix + ".gif", encodeGif(gifFrames));
+    console.log(name, gifFrames.length, width+"x"+height, fs.statSync(prefix+".gif").size);
+    return;
   }
   ffmpeg.stdin.end();
   const [code] = await done;

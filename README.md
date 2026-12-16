@@ -70,12 +70,12 @@ After the panel closes, a small edge bar shows how many tasks remain today. Hove
 
 | Task | How to do it |
 | --- | --- |
-| Add a task without opening the panel | **＋ Add task**. Type a title and press `Enter`, or choose a priority and reminder first. Tomorrow’s reminder keeps the task on Today. [Quick add demo](assets/readme/dinggao-quick.webp) |
-| Handle a reminder | Complete it, snooze for 10 minutes or an hour, or enter a custom duration. An orange dot marks unhandled reminders after the bar retracts. [Reminder demo](assets/readme/dinggao-reminders.webp) |
+| Add a task without opening the panel | **＋ Add task**. Type a title and press `Enter`, or choose a priority and reminder first. Tomorrow’s reminder keeps the task on Today. [Quick add demo](assets/readme/dinggao-quick.gif) |
+| Handle a reminder | Complete it, snooze for 10 minutes or an hour, or enter a custom duration. An orange dot marks unhandled reminders after the bar retracts. [Reminder demo](assets/readme/dinggao-reminders.gif) |
 | Capture a list or selection | `Ctrl+Alt+N` opens capture. Start typing to choose a day and priority. `Ctrl+Alt+Shift+N` requests selected text from the foreground app. Review suggested schedules and multiline entries before saving. |
 | Organize your day | Press `Ctrl+K` in the panel to find tasks and tools. Try the [inbox and batch actions](docs/inbox.md), [checklists](docs/checklists.md), focus timer, planner or [workflow links](docs/workflow.md). |
 
-Use **Settings → Notifications** to test system notifications or hide details. For custom snooze times, use **Task details → Snooze** or the reminder center. Snoozing leaves plans and deadlines unchanged. For an urgent reminder, edit the task, set **Priority → High**, and choose a reminder time. [Priority guide](assets/readme/dinggao-priority.png) · [Hover demo](assets/readme/dinggao-hover.webp) · [Edge bar behavior](docs/design/windows-dinggao.md)
+Use **Settings → Notifications** to test system notifications or hide details. For custom snooze times, use **Task details → Snooze** or the reminder center. Snoozing leaves plans and deadlines unchanged. For an urgent reminder, edit the task, set **Priority → High**, and choose a reminder time. [Priority guide](assets/readme/dinggao-priority.png) · [Hover demo](assets/readme/dinggao-hover.gif) · [Edge bar behavior](docs/design/windows-dinggao.md)
 
 Run `npm run dinggao:build` and open the generated `Dinggao.html` to try the [panel](assets/readme/dinggao-light.png), [edge docking](assets/readme/dinggao-dock.png) and [quick add](assets/readme/dinggao-quick-add.png) offline. The demo stores examples in the browser and sends no system notifications.
 
