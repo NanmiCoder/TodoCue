@@ -8,6 +8,7 @@ import { Icon } from "./icons.js";
 import { platform } from "./platform.js";
 import { isCompositionKey, QuickAddRequest } from "./quickAdd.js";
 import { motionTokens } from "./tokens.js";
+import { CaptureChips } from "./CaptureChips.js";
 import type { NotifyInput } from "./toast.js";
 import { defaultQuickOptions, quickPlan, WindowsQuickOptions } from "./WindowsHome.js";
 import type { PanelRoute as Route } from "./panelVisibility.js";
@@ -220,35 +221,26 @@ export function PanelQuickAdd({
       <AnimatePresence initial={false}>
         {chips.length > 0 && (
           <motion.div
-            className="quick-chips"
-            role="group"
-            aria-label={t("readAs")}
+            key="chips"
             initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
             transition={reduced ? { duration: 0.12 } : motionTokens.snap}
+            style={{ overflow: "hidden" }}
           >
-            {chips.map((chip) => (
-              <span key={chip.key} className={`quick-chip is-${chip.key}`}>
-                <Icon name={({ when: "calendar", remind: "bell", priority: "flag", project: "folder", estimate: "clock" } as const)[chip.key]} size={11} />
-                {chip.label}
-                {chip.tokens.some(Boolean) && (
-                  <button
-                    type="button"
-                    aria-label={p.dontRead(chip.label)}
-                    title={t("chipRemove")}
-                    onClick={() => {
-                      request.current.edited();
-                      quick.setText(withoutChip(text, chip));
-                      input.current?.focus();
-                    }}
-                  >
-                    <Icon name="close" size={9} />
-                  </button>
-                )}
-              </span>
-            ))}
-            <span className="quick-chips-hint">{t("chipsHint")}</span>
+            <CaptureChips
+              chips={chips}
+              reduced={reduced}
+              label={t("readAs")}
+              removeLabel={(chip) => p.dontRead(chip.label)}
+              removeTitle={t("chipRemove")}
+              hint={t("chipsHint")}
+              onRemove={(chip) => {
+                request.current.edited();
+                quick.setText(withoutChip(text, chip));
+                input.current?.focus();
+              }}
+            />
           </motion.div>
         )}
       </AnimatePresence>

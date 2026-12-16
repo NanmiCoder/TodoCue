@@ -170,6 +170,7 @@ export function PanelTaskList({
   todayLayout,
   onTodayLayout,
   onSchedule,
+  onResize,
   actions,
 }: {
   view: View;
@@ -206,6 +207,7 @@ export function PanelTaskList({
   onTodayLayout: (layout: "list" | "timeline") => void;
   /** Give a task a clock time today (the timeline's drag and drop). */
   onSchedule: (task: Task, minutes: number) => Promise<unknown>;
+  onResize: (task: Task, minutes: number) => Promise<unknown>;
   actions: RowActions;
 }) {
   const t = translate(language);
@@ -295,6 +297,7 @@ export function PanelTaskList({
           onMenu={openTaskMenu}
           onComplete={(task) => complete(task, true)}
           onSchedule={onSchedule}
+          onResize={onResize}
         />
       ) : visibleCount === 0 && !(view === "today" && hasNext) ? (
         !board ? (

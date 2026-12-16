@@ -808,8 +808,11 @@ export function Panel() {
         onNavigate={navigate}
         onError={setError}
       />
+      <AnimatePresence>
       {menuOpen && (
         <PanelHeaderMenu
+          key="menu"
+          reduced={!!reduced}
           language={settings.language}
           online={connection.online}
           pinned={panelPinned}
@@ -828,6 +831,7 @@ export function Panel() {
           onError={setError}
         />
       )}
+      </AnimatePresence>
       <div className="page-stage">
         <AnimatePresence initial={false}>
           <RouteSurface
@@ -953,6 +957,10 @@ export function Panel() {
                       todayLayout={todayLayout}
                       onTodayLayout={chooseTodayLayout}
                       onSchedule={scheduleAt}
+                      onResize={(task, minutes) => run(async () => {
+                        await client.updateTask(task.id, { expectedVersion: latestOf(boardRef.current, task).version, estimateMinutes: minutes });
+                        notify({ message: phrases(settings.language).estimateSet(minutes) });
+                      })}
                       actions={rowActions}
                     />
                   </motion.div>

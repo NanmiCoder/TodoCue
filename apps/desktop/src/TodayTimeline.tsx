@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { motion } from "motion/react";
+import { motionTokens } from "./tokens.js";
 import type { Board } from "@todocue/client";
 import type { Task } from "@todocue/shared";
 import { menuTriggers, type MenuAnchor } from "./ContextMenu.js";
@@ -31,7 +33,7 @@ function clock(minutes: number) {
  * "now" line, the free gaps ahead, and a load bar saying whether the rest of the day fits. Tasks
  * without a time wait in a tray below; drag one onto the line (or move a block) to give it a time.
  */
-export function TodayTimeline({ board, language, disabled, reduced, onOpen, onMenu, onComplete, onSchedule }: {
+export function TodayTimeline({ board, language, disabled, reduced, onOpen, onMenu, onComplete, onSchedule, onResize }: {
   board: Board;
   language: string;
   disabled: boolean;
@@ -41,6 +43,8 @@ export function TodayTimeline({ board, language, disabled, reduced, onOpen, onMe
   onComplete: (task: Task) => Promise<unknown>;
   /** Plan `task` at `minutes` after local midnight today. */
   onSchedule: (task: Task, minutes: number) => Promise<unknown>;
+  /** Set `task`'s estimate to `minutes` (dragging a block's lower edge). */
+  onResize: (task: Task, minutes: number) => Promise<unknown>;
 }) {
   const en = language === "en";
   const t = (zh: string, english: string) => (en ? english : zh);
@@ -61,6 +65,8 @@ export function TodayTimeline({ board, language, disabled, reduced, onOpen, onMe
     [open, line.now, board.context.timezone, board.context.today]);
   const track = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
+  /** A block whose lower edge is being dragged, and where that edge is now. */
+  const [stretch, setStretch] = useState<{ task: Task; start: number; end: number } | null>(null);
   const dragRef = useRef<Drag | null>(null);
   dragRef.current = drag;
   const y = (minutes: number) => ((minutes - line.from * 60) / 60) * HOUR;
@@ -115,15 +121,43 @@ export function TodayTimeline({ board, language, disabled, reduced, onOpen, onMe
     ? t(`超出 ${durationLabel(load.needed - load.available, language)}`, `${durationLabel(load.needed - load.available, language)} over`)
     : load.state === "tight" ? t("排得很满", "Tightly packed") : t("排得下", "Fits");
 
+  const stretchEdge = (block: TimelineBlock) => ({
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      if (disabled || block.done || event.button !== 0) return;
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setStretch({ task: block.task, start: block.start, end: block.end });
+    },
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+      if (!stretch || stretch.task.id !== block.task.id) return;
+      const rect = track.current?.getBoundingClientRect();
+      if (!rect) return;
+      const edge = snap(line.from * 60 + ((event.clientY - rect.top) / renderedHour(rect)) * 60);
+      const end = Math.max(stretch.start + 15, Math.min(24 * 60, edge));
+      if (end !== stretch.end) setStretch({ ...stretch, end });
+    },
+    onPointerUp: () => {
+      if (!stretch || stretch.task.id !== block.task.id) return;
+      const minutes = stretch.end - stretch.start;
+      setStretch(null);
+      if (minutes !== block.end - block.start) void onResize(block.task, minutes);
+    },
+    onPointerCancel: () => setStretch(null),
+  });
+
   const blockView = (block: TimelineBlock) => {
-    const top = y(block.start), height = Math.max(26, y(block.end) - top - 2);
+    const stretched = stretch?.task.id === block.task.id ? stretch.end : block.end;
+    const top = y(block.start), height = Math.max(26, y(stretched) - top - 2);
     const passed = !block.done && block.end <= line.now;
     const dragging = drag?.moved && drag.task.id === block.task.id;
     return (
-      <div
+      <motion.div
         key={block.task.id}
         data-task-id={block.task.id}
-        className={`tl-block ${block.done ? "is-done" : ""} ${passed ? "is-passed" : ""} ${dragging ? "is-dragging" : ""} ${height < 40 ? "is-short" : ""}`}
+        // A block that moves (a drop, another block's new lane) glides there instead of jumping.
+        layout={reduced || stretch?.task.id === block.task.id ? false : "position"}
+        transition={motionTokens.settle}
+        className={`tl-block ${block.done ? "is-done" : ""} ${passed ? "is-passed" : ""} ${dragging ? "is-dragging" : ""} ${height < 40 ? "is-short" : ""} ${stretch?.task.id === block.task.id ? "is-stretching" : ""}`}
         data-priority={block.task.priority}
         style={{ top, height, left: `calc(${(block.lane / block.lanes) * 100}% + 2px)`, width: `calc(${100 / block.lanes}% - 4px)` }}
         {...menuTriggers((anchor) => onMenu(block.task, anchor))}
@@ -146,9 +180,16 @@ export function TodayTimeline({ board, language, disabled, reduced, onOpen, onMe
           {...pointer}
         >
           <span className="tl-block-title">{block.task.title}</span>
-          <span className="tl-block-time">{clock(block.start)}–{clock(block.end)}</span>
+          <span className="tl-block-time">{clock(block.start)}–{clock(stretched)}</span>
         </button>
-      </div>
+        {!block.done && (
+          <span className="tl-resize" role="separator" aria-orientation="horizontal"
+            aria-label={t("拖动改变预计时长", "Drag to change the estimate")} {...stretchEdge(block)} />
+        )}
+        {stretch?.task.id === block.task.id && (
+          <span className="tl-resize-badge">{durationLabel(stretch.end - stretch.start, language)}</span>
+        )}
+      </motion.div>
     );
   };
 

@@ -238,6 +238,7 @@ export const templates = {
   sortedTasks: pair((count: number) => `已处理 ${count} 项`, (count) => `Sorted ${count} tasks`),
   leftFromEarlier: pair((count: number) => `前几天还有 ${count} 件没做完`, (count) => `${count} left from earlier days`),
   dontRead: pair((label: string) => `不要识别「${label}」`, (label) => `Don't read “${label}”`),
+  estimateSet: pair((minutes: number) => `预计 ${minutes} 分钟`, (minutes) => `Estimate: ${minutes} min`),
 };
 
 export type TextKey = keyof typeof strings;

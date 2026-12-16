@@ -143,8 +143,7 @@ body[data-platform="windows"][data-surface="panel"] {
   & .win-views button { display: flex; position: relative; align-items: center; justify-content: center; gap: 7px; height: 39px; font-size: var(--fs-md); color: var(--dg-muted); border-radius: var(--r-xs) var(--r-xs) 0 0; }
   & .win-views button:hover { background: var(--dg-soft); color: var(--dg-text); }
   & .win-views button[aria-current] { color: var(--dg-text); font-weight: 620; }
-  & .win-views button::after { content: ""; position: absolute; bottom: -1px; height: 2px; inset-inline: 12%; border-radius: 1px; background: var(--dg-brand); transform: scaleX(0); }
-  & .win-views button[aria-current]::after { transform: scaleX(1); }
+  & .win-view-line { position: absolute; bottom: -1px; height: 2px; inset-inline: 12%; border-radius: 1px; background: var(--dg-brand); }
   & .page-content { gap: 8px; }
   & .quick-add {
     flex: none;
@@ -165,7 +164,6 @@ body[data-platform="windows"][data-surface="panel"] {
   & .quick-disc:is(:hover, .focused) { background: var(--dg-brand); color: #fff; }
   & .quick-disc:disabled { opacity: .6; }
   @media (prefers-reduced-motion: no-preference) {
-    & .win-views button::after { transition: transform var(--dg-slow) var(--dg-spring); }
     & :is(.quick-add, .quick-disc, .win-views button, .brand .icon-button, .list-scroll .task-row, .desktop-controls button,
       .list-scroll .drag-handle) {
       transition: background-color var(--dg-fast) var(--dg-ease), color var(--dg-fast) var(--dg-ease),
@@ -452,4 +450,8 @@ body[data-platform="windows"][data-surface="panel"] {
 }
 body[data-platform="windows"][data-surface="panel"] {
   & .key-card { background: var(--win-surface); border: 1px solid var(--win-line); box-shadow: var(--dg-shadow); color: var(--win-ink); }
+}
+body[data-platform="windows"][data-surface="panel"] {
+  /* The completed count sits in a flex button, where the spaces around it would collapse. */
+  & .win-date-copy button .rolling-number { margin-inline: .28em; }
 }

@@ -50,7 +50,7 @@ describe("Windows task overview", () => {
   it("uses the board's local day and includes open and completed work in the total", () => {
     const markup = renderToStaticMarkup(createElement(WindowsHomeHeader, home));
     expect(markup).toContain("12月11日");
-    expect(markup).toContain("3 件待办");
+    expect(markup).toMatch(/class="sr-only">3<\/span>.*件待办/);
     expect(markup).toContain('aria-valuenow="1"');
     expect(markup).toContain('aria-valuemax="4"');
     expect(markup).toContain("25%");

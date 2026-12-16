@@ -4,6 +4,7 @@ import type { ContextInfo } from "@todocue/shared";
 import { captureClipboard, captureHide, captureResize, client, onCaptureShow } from "./bridge.js";
 import { captureChips, captureProblem, capturePayload, parseCapture, withoutChip } from "./captureParser.js";
 import { Icon } from "./icons.js";
+import { CaptureChips } from "./CaptureChips.js";
 import { useReducedMotion } from "./useReducedMotion.js";
 import { motionTokens } from "./tokens.js";
 
@@ -93,18 +94,15 @@ export function CaptureBar() {
         <kbd>{state === "saved" ? (en ? "Added" : "已添加") : "↵"}</kbd>
       </div>
       {chips.length > 0 && state !== "saved" && (
-        <div className="quick-chips capture-chips" role="group" aria-label={en ? "Read as" : "识别结果"}>
-          {chips.map((chip) => (
-            <span key={chip.key} className={`quick-chip is-${chip.key}`}>
-              {chip.label}
-              {chip.tokens.some(Boolean) && (
-                <button type="button" aria-label={en ? `Don't read “${chip.label}”` : `不要识别「${chip.label}」`}
-                  onClick={() => { setText(withoutChip(text, chip)); input.current?.focus(); }}>
-                  <Icon name="close" size={9} />
-                </button>
-              )}
-            </span>
-          ))}
+        <div className="capture-chips">
+          <CaptureChips
+            chips={chips}
+            reduced={reduced}
+            label={en ? "Read as" : "识别结果"}
+            removeLabel={(chip) => (en ? `Don't read “${chip.label}”` : `不要识别「${chip.label}」`)}
+            removeTitle={en ? "Take these words out" : "去掉这部分"}
+            onRemove={(chip) => { setText(withoutChip(text, chip)); input.current?.focus(); }}
+          />
         </div>
       )}
       {!text && clipboard && state === "idle" && (

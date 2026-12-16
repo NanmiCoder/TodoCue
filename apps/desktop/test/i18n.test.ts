@@ -195,6 +195,7 @@ const phrased: [TemplateKey, unknown[], string, string][] = [
   ["sortedTasks", [3], "已处理 3 项", "Sorted 3 tasks"],
   ["leftFromEarlier", [5], "前几天还有 5 件没做完", "5 left from earlier days"],
   ["dontRead", ["9:00"], "不要识别「9:00」", "Don't read “9:00”"],
+  ["estimateSet", [45], "预计 45 分钟", "Estimate: 45 min"],
 ];
 
 const cjk = /[\u3400-\u9fff\uf900-\ufaff]/;

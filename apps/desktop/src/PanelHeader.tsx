@@ -209,13 +209,14 @@ export function PanelHeader({
 }
 
 /** The "more" menu under the header. Every choice closes it; hovering away closes it too. */
-export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenCalendar, onKeyCard, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
+export function PanelHeaderMenu({ reduced, language, online, pinned, onTogglePin, onOpenCalendar, onKeyCard, onClose, onNewTask, onNewPeriodic, onNavigate, onRefresh, onNotify, onError }: {
   language: string;
   online: boolean;
   pinned: boolean;
   onTogglePin: () => void;
   onOpenCalendar: () => void;
   onKeyCard: () => void;
+  reduced: boolean;
   onClose: () => void;
   onNewTask: () => void;
   onNewPeriodic: () => void;
@@ -228,9 +229,15 @@ export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenC
   const p = phrases(language);
   const [textScale, setTextScale] = useState(readTextScale);
   return (
-    <div
+    <motion.div
       className="header-menu graphite"
       onMouseLeave={onClose}
+      // Grows out of the ⋯ button it belongs to, and folds back into it.
+      style={{ originX: 1, originY: 0 }}
+      initial={{ opacity: 0, scale: reduced ? 1 : 0.94, y: reduced ? 0 : -4 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{ opacity: 0, scale: reduced ? 1 : 0.96, y: reduced ? 0 : -2, transition: { duration: 0.12 } }}
+      transition={reduced ? { duration: 0.1 } : motionTokens.snap}
     >
       <button
         disabled={!online}
@@ -363,6 +370,6 @@ export function PanelHeaderMenu({ language, online, pinned, onTogglePin, onOpenC
         <Icon name="power" />
         {t("quitApp")}
       </button>
-    </div>
+    </motion.div>
   );
 }

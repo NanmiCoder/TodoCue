@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useMotionValue, useTransform } from "motion/react";
 import type { Task } from "@todocue/shared";
 import { dayLabel, instantLabel, taskOverdue } from "./dates.js";
 import { Icon } from "./icons.js";
@@ -100,19 +100,19 @@ export function TriageDeck({ tasks, today, language, reduced, title, onChoose, o
                 <button type="button" className="pill" onClick={() => onClose(handled)}>{en ? "Done" : "完成"}</button>
               </motion.div>
             ) : task && (
-              <motion.div
+              <SwipeCard
                 key={task.id}
-                className="triage-card"
-                initial={{ opacity: 0, y: reduced ? 0 : 14 }}
-                animate={{ opacity: 1, x: 0, y: 0 }}
-                exit={{ opacity: 0, x: reduced ? 0 : exitX }}
-                transition={reduced ? { duration: 0.12 } : motionTokens.snap}
+                reduced={reduced}
+                exitX={exitX}
+                disabled={busy}
+                labels={[triageLabel("drop", language), triageLabel("today", language)]}
+                onSwipe={(side) => void choose(side === "right" ? "today" : "drop")}
               >
                 {taskOverdue(task, today) && <span className="triage-tag">{en ? "Overdue" : "已逾期"}</span>}
                 <h3>{task.title}</h3>
                 <p className="triage-when">{when(task) || (en ? "No date" : "没有日期")}</p>
                 {task.project && <p className="triage-project">{task.project}</p>}
-              </motion.div>
+              </SwipeCard>
             )}
           </AnimatePresence>
         </div>
@@ -132,3 +132,41 @@ export function TriageDeck({ tasks, today, language, reduced, title, onChoose, o
     </motion.div>
   );
 }
+
+/** A card that can be flicked: right for today, left for won't do; short drags spring back. */
+const SwipeCard = forwardRef<HTMLDivElement, {
+  children: ReactNode;
+  reduced: boolean;
+  exitX: number;
+  disabled: boolean;
+  labels: [string, string];
+  onSwipe: (side: "left" | "right") => void;
+}>(function SwipeCard({ children, reduced, exitX, disabled, labels, onSwipe }, ref) {
+  const x = useMotionValue(0);
+  const rotate = useTransform(x, [-220, 220], [-7, 7]);
+  const right = useTransform(x, [20, 110], [0, 1]);
+  const left = useTransform(x, [-110, -20], [1, 0]);
+  return (
+    <motion.div
+      ref={ref}
+      className="triage-card is-swipeable"
+      style={{ x, rotate: reduced ? 0 : rotate }}
+      drag={disabled ? false : "x"}
+      dragSnapToOrigin
+      dragElastic={0.85}
+      dragTransition={{ bounceStiffness: 420, bounceDamping: 32 }}
+      onDragEnd={(_, info) => {
+        if (info.offset.x > 100 || info.velocity.x > 600) onSwipe("right");
+        else if (info.offset.x < -100 || info.velocity.x < -600) onSwipe("left");
+      }}
+      initial={{ opacity: 0, y: reduced ? 0 : 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, x: reduced ? 0 : exitX * 4, transition: reduced ? { duration: 0.1 } : { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+      transition={reduced ? { duration: 0.12 } : motionTokens.snap}
+    >
+      <motion.span className="triage-hint is-right" style={{ opacity: right }}>{labels[1]}</motion.span>
+      <motion.span className="triage-hint is-left" style={{ opacity: left }}>{labels[0]}</motion.span>
+      {children}
+    </motion.div>
+  );
+});

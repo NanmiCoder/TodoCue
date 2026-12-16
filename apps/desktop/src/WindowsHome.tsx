@@ -1,4 +1,8 @@
 import type { Priority } from "@todocue/shared";
+import { motion } from "motion/react";
+import { RollingNumber } from "./RollingNumber.js";
+import { useReducedMotion } from "./useReducedMotion.js";
+import { motionTokens } from "./tokens.js";
 import { Icon } from "./icons.js";
 import { DinggaoGauge } from "./DinggaoGauge.js";
 import { shiftDate } from "./dates.js";
@@ -20,6 +24,7 @@ const viewIcons = { today: "sun", upcoming: "calendar", all: "list" } as const;
 
 export function WindowsHomeHeader({ view, onView, onCompleted, label, language, context, count, completed }: HomeProps) {
   const english = language === "en";
+  const reduced = useReducedMotion();
   const today = view === "today";
   const total = completed + count;
   const date = context && new Date(context.now);
@@ -39,10 +44,10 @@ export function WindowsHomeHeader({ view, onView, onCompleted, label, language, 
           </time> : label(view)}</h1>
           <p>{context ? (
             <>
-              <span>{english ? `${count} open` : `${count} 件待办`}</span>
+              <span>{english ? <><RollingNumber value={count} /> open</> : <><RollingNumber value={count} /> 件待办</>}</span>
               {today ? <button type="button" onClick={onCompleted}
                 title={english ? "View completed tasks" : "查看已完成任务"}>
-                {english ? `${completed} done` : `已完成 ${completed} 件`}
+                {english ? <><RollingNumber value={completed} /> done</> : <>已完成 <RollingNumber value={completed} /> 件</>}
                 <Icon name="chevron" size={12} />
               </button> : <span>{description}</span>}
             </>
@@ -53,7 +58,11 @@ export function WindowsHomeHeader({ view, onView, onCompleted, label, language, 
       <nav className="win-views" aria-label={english ? "Task views" : "任务视图切换"}>
         {(["today", "upcoming", "all"] as const).map(tab => (
           <button type="button" key={tab} aria-current={tab === view ? "page" : undefined}
-            onClick={() => onView(tab)}><Icon name={viewIcons[tab]} size={16} />{label(tab)}</button>
+            onClick={() => onView(tab)}><Icon name={viewIcons[tab]} size={16} />{label(tab)}
+            {/* One underline that slides to the chosen view instead of three that blink. */}
+            {tab === view && <motion.span className="win-view-line" layoutId={reduced ? undefined : "win-view-line"}
+              transition={motionTokens.snap} />}
+          </button>
         ))}
       </nav>
     </>
